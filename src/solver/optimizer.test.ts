@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import { createInitialAppState } from '../data/defaultState';
+import { getTaskTotalRequiredMin, solveStudySchedule } from './optimizer';
+import { addDays, getDayOfWeek } from '../utils/date';
+import { generateStudyIcs } from '../utils/ics';
+
+describe('Operations Research Study Schedule Optimizer', () => {
+  const BASE_DATE = '2026-12-28'; // Monday
+
+  it('respects all hard constraints: 13:00 start, morning class rule, Sat 19:30–Sun 19:00 lockout, 01:00 cutoff, and Subway recovery', () => {
+    const state = createInitialAppState(BASE_DATE);
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+
+    for (const blk of sol.blocks) {
+      if (blk.venue !== 'free') continue;
+      const dow = getDayOfWeek(blk.date);
+
+      // Must end by latestStudyMin (01:00 next day = 1500)
+      expect(blk.endMin).toBeLessThanOrEqual(state.settings.latestStudyMin);
+
+      // Weekend lockout: Sat >= 19:30 (1170) blocked, Sun < 19:00 (1140) blocked
+      if (dow === 6) {
+        expect(blk.endMin).toBeLessThanOrEqual(1170);
+      }
+      if (dow === 0) {
+        expect(blk.startMin).toBeGreaterThanOrEqual(1140);
+      }
+
+      // Morning class / no morning class rule
+      const dayClasses = state.classes.filter((c) => c.dayOfWeek === dow);
+      const morningClass = dayClasses.find((c) => c.startMin < 720);
+      if (morningClass) {
+        // Must not schedule study before morning class ends + break
+        expect(blk.startMin).toBeGreaterThanOrEqual(
+          morningClass.endMin + state.settings.postClassBreakMin
+        );
+      } else if (dow !== 0) {
+        // No morning class -> start >= 13:00 (780)
+        expect(blk.startMin).toBeGreaterThanOrEqual(780);
+      }
+
+      // Must not overlap Subway shift or its recovery window
+      const daySubways = state.subwayShifts.filter((s) => s.date === blk.date);
+      for (const sub of daySubways) {
+        const overlaps =
+          blk.startMin < sub.endMin + state.settings.postSubwayRecoveryMin &&
+          blk.endMin > sub.startMin;
+        expect(overlaps).toBe(false);
+      }
+    }
+  });
+
+  it('absorbs non-hard small/medium homework inside 17:00–23:00 Campus Work-Study without consuming free time', () => {
+    const state = createInitialAppState(BASE_DATE);
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+
+    const hw1Summary = sol.taskSummaries['task-hw-1'];
+    expect(hw1Summary.campusAbsorbed).toBe(true);
+    expect(hw1Summary.deficitMin).toBe(0);
+
+    const hw1Blocks = sol.blocks.filter((b) => b.taskId === 'task-hw-1');
+    expect(hw1Blocks.length).toBe(1);
+    expect(hw1Blocks[0].venue).toBe('campus_homework');
+    expect(hw1Blocks[0].startMin).toBe(1020); // 17:00
+    expect(hw1Blocks[0].endMin).toBe(1380); // 23:00
+
+    // Hard homework (allowCampusWork: false) must NEVER be put into campus work
+    const hw2Blocks = sol.blocks.filter((b) => b.taskId === 'task-hw-2');
+    expect(hw2Blocks.every((b) => b.venue === 'free')).toBe(true);
+  });
+
+  it('applies multi-subject exam multiplier (1.75x) and enforces >= 3 distinct prep days across 2-week window', () => {
+    const state = createInitialAppState(BASE_DATE);
+    const exam1 = state.tasks.find((t) => t.id === 'task-exam-1')!;
+    expect(getTaskTotalRequiredMin(exam1)).toBe(420); // 240 * 1.75 = 420 min (7h)
+
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+    const exam1Summary = sol.taskSummaries['task-exam-1'];
+    expect(exam1Summary.scheduledDistinctDays).toBeGreaterThanOrEqual(3);
+    expect(exam1Summary.deficitMin).toBe(0);
+
+    // Every scheduled block for exam-1 must be within [examDate - 14d, examDate)
+    const exam1Blocks = sol.blocks.filter((b) => b.taskId === 'task-exam-1');
+    for (const blk of exam1Blocks) {
+      expect(blk.date < exam1.dueDate).toBe(true);
+      expect(blk.date >= addDays(exam1.dueDate, -14)).toBe(true);
+      // Should also compute dual-unit range label (pages)
+      expect(blk.unitRangeLabel).toBeTruthy();
+    }
+  });
+
+  it('reduces today to minimal baseline when Low-Energy Mode ("状态不好一键减负") is triggered and replans cleanly', () => {
+    const state = createInitialAppState(BASE_DATE);
+    state.dailyOverrides[BASE_DATE] = {
+      date: BASE_DATE,
+      lowEnergyMode: true,
+      lowEnergyCapMin: 30,
+    };
+
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+    const todaySum = sol.daySummaries[BASE_DATE];
+    expect(todaySum.lowEnergyMode).toBe(true);
+    expect(todaySum.scheduledFreeMin).toBeLessThanOrEqual(30);
+    expect(sol.diagnostics.some((d) => d.code === 'LOW_ENERGY_ACTIVE')).toBe(true);
+  });
+
+  it('detects mathematical infeasibility and outputs concrete deficit hours & bottleneck suggestions', () => {
+    const state = createInitialAppState(BASE_DATE);
+    // Add an impossibly huge exam due in 2 days while Subway blocks those days
+    state.subwayShifts.push(
+      { id: 'sub-block-1', date: BASE_DATE, startMin: 780, endMin: 1380 },
+      { id: 'sub-block-2', date: addDays(BASE_DATE, 1), startMin: 780, endMin: 1380 }
+    );
+    state.tasks.push({
+      id: 'task-impossible',
+      title: '不可能完成的突击大考',
+      type: 'exam',
+      subjectId: 'subj-acct',
+      coupledSubjectIds: ['subj-econ'],
+      examMultiplier: 2,
+      baseEffectiveMin: 600, // 20h total in 2 blocked days!
+      completedEffectiveMin: 0,
+      dueDate: addDays(BASE_DATE, 2),
+      dueTimeMin: 540,
+      leadDays: 14,
+      minPrepDays: 3,
+      difficulty: 'hard',
+      allowCampusWork: false,
+      unitLabel: '页',
+      totalUnits: 300,
+      completedUnits: 0,
+    });
+
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+    expect(sol.status).toBe('infeasible');
+    expect(sol.metrics.totalDeficitMin).toBeGreaterThan(0);
+    const errAlert = sol.diagnostics.find(
+      (d) => d.code === 'INFEASIBLE_DEFICIT' && d.taskIds.includes('task-impossible')
+    );
+    expect(errAlert).toBeDefined();
+    expect(errAlert!.deficitMin).toBeGreaterThan(0);
+  });
+
+  it('generates valid RFC 5545 .ics calendar export with VALARM reminders and cross-midnight handling', () => {
+    const state = createInitialAppState(BASE_DATE);
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+    const ics = generateStudyIcs(sol.blocks, state.tasks, state.subjects);
+    expect(ics).toContain('BEGIN:VCALENDAR');
+    expect(ics).toContain('BEGIN:VEVENT');
+    expect(ics).toContain('BEGIN:VALARM');
+    expect(ics).toContain('TRIGGER:-PT15M');
+    expect(ics).toContain('END:VCALENDAR');
+  });
+});

@@ -1,0 +1,17 @@
+{
+  "name": "时序优排 · 运筹学学习规划",
+  "short_name": "时序优排",
+  "description": "面向兼职与课业并行的运筹学智能排程学习助手",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6F7F9",
+  "theme_color": "#2563EB",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
