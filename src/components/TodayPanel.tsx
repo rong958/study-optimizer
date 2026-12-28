@@ -19,6 +19,7 @@ import {
 } from '../types/schedule';
 import {
   addDays,
+  diffDays,
   formatDurationZh,
   formatShortDateZh,
   formatTimeRange,
@@ -113,6 +114,16 @@ export function TodayPanel({
                   className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-700 text-white"
                 >
                   Subway {formatTimeRange(sub.startMin, sub.endMin)} (不可看书)
+                </span>
+              ))}
+
+              {todaySummary?.personalEvents.map((ev) => (
+                <span
+                  key={ev.id}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-violet-100 text-violet-800 border border-violet-200/80"
+                >
+                  {ev.source === 'google_ics' ? '📅 Google' : '🗓️ 行程'} · {ev.title}{' '}
+                  {formatTimeRange(ev.startMin, ev.endMin)}
                 </span>
               ))}
 
@@ -418,6 +429,56 @@ export function TodayPanel({
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Deadline & Remaining Time Budget Radar */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2.5">
+            <h2 className="text-sm font-semibold text-slate-800">
+              作业截止 & 剩余可用时间雷达
+            </h2>
+            <div className="space-y-2">
+              {state.tasks
+                .filter((t) => !t.completed && diffDays(today, t.dueDate) >= 0)
+                .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+                .slice(0, 4)
+                .map((task) => {
+                  const sum = solution.taskSummaries[task.id];
+                  const daysLeft = diffDays(today, task.dueDate);
+                  if (!sum) return null;
+                  return (
+                    <div
+                      key={task.id}
+                      className="rounded-xl bg-slate-50 border border-slate-100 p-2.5 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 truncate">{task.title}</span>
+                        <span
+                          className={`font-semibold tabular-nums shrink-0 ${
+                            daysLeft <= 2
+                              ? 'text-red-600'
+                              : daysLeft <= 5
+                                ? 'text-amber-600'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          剩 {daysLeft} 天
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 tabular-nums">
+                        <span>
+                          还差 <strong className="text-blue-700">{formatDurationZh(sum.remainingEffectiveMin)}</strong>
+                        </span>
+                        <span>
+                          可用 <strong className="text-slate-800">{formatDurationZh(sum.windowAvailableFreeMin)}</strong>
+                          {sum.windowAvailableCampusMin > 0
+                            ? ` + ${formatDurationZh(sum.windowAvailableCampusMin)} 工读`
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           </div>
 

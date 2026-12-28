@@ -181,6 +181,19 @@ export function TasksAndExamsView({
                         具体进度：{task.completedUnits} / {task.totalUnits} {task.unitLabel}
                       </div>
                     )}
+                    {sum && !task.completed && (
+                      <div className="text-[11px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1 tabular-nums mt-1">
+                        <span>
+                          还差 <strong className="text-blue-700">{formatDurationZh(sum.remainingEffectiveMin)}</strong> 要做
+                        </span>
+                        <span>
+                          截止前可用 <strong>{formatDurationZh(sum.windowAvailableFreeMin)}</strong> 自由
+                          {sum.windowAvailableCampusMin > 0
+                            ? ` + ${formatDurationZh(sum.windowAvailableCampusMin)} 工读`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* OR Allocation Status Pills */}

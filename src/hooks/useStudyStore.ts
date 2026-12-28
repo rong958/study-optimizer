@@ -4,6 +4,8 @@ import { solveStudySchedule } from '../solver/optimizer';
 import {
   AppState,
   ClassSlot,
+  EmailReminderConfig,
+  PersonalEvent,
   StudyLog,
   StudyTask,
   Subject,
@@ -11,6 +13,7 @@ import {
   UserRoutineSettings,
 } from '../types/schedule';
 import { getCurrentStudyClock } from '../utils/date';
+import { parseGoogleCalendarIcs } from '../utils/icsParser';
 
 const STORAGE_KEY = 'study_optimizer_state_v1';
 
@@ -22,9 +25,17 @@ function loadSavedState(): AppState {
     if (!parsed || !parsed.settings || !Array.isArray(parsed.tasks)) {
       return createInitialAppState();
     }
+    const defaults = createInitialAppState();
     return {
-      ...createInitialAppState(),
+      ...defaults,
       ...parsed,
+      personalEvents: Array.isArray(parsed.personalEvents)
+        ? parsed.personalEvents
+        : defaults.personalEvents,
+      reminders: {
+        ...defaults.reminders,
+        ...(parsed.reminders ?? {}),
+      },
       settings: {
         ...DEFAULT_ROUTINE_SETTINGS,
         ...parsed.settings,
@@ -246,6 +257,56 @@ export function useStudyStore() {
     }));
   }, []);
 
+  const addPersonalEvent = useCallback((evt: PersonalEvent) => {
+    setState((prev) => ({
+      ...prev,
+      personalEvents: [...(prev.personalEvents ?? []), evt].sort(
+        (a, b) => a.date.localeCompare(b.date) || a.startMin - b.startMin
+      ),
+    }));
+  }, []);
+
+  const deletePersonalEvent = useCallback((eventId: string) => {
+    setState((prev) => ({
+      ...prev,
+      personalEvents: (prev.personalEvents ?? []).filter((e) => e.id !== eventId),
+    }));
+  }, []);
+
+  const importGoogleIcsText = useCallback(
+    (icsText: string, sourceUrl?: string) => {
+      const imported = parseGoogleCalendarIcs(icsText, clock.studyDate, 28);
+      setState((prev) => {
+        // Keep manually added events; replace previously synced Google ICS events cleanly
+        const manualOnly = (prev.personalEvents ?? []).filter((e) => e.source !== 'google_ics');
+        return {
+          ...prev,
+          personalEvents: [...manualOnly, ...imported].sort(
+            (a, b) => a.date.localeCompare(b.date) || a.startMin - b.startMin
+          ),
+          reminders: {
+            ...prev.reminders,
+            googleIcsUrl: sourceUrl !== undefined ? sourceUrl : prev.reminders.googleIcsUrl,
+            lastGoogleSyncAt: new Date().toISOString(),
+          },
+        };
+      });
+      showToast(`已从 Google 日历同步未来 28 天共 ${imported.length} 条行程，学习排程已自动避开`);
+      return imported.length;
+    },
+    [clock.studyDate, showToast]
+  );
+
+  const updateReminders = useCallback(
+    (updater: (prev: EmailReminderConfig) => EmailReminderConfig) => {
+      setState((prev) => ({
+        ...prev,
+        reminders: updater(prev.reminders),
+      }));
+    },
+    []
+  );
+
   const resetToDemo = useCallback(() => {
     setState(createInitialAppState(clock.studyDate));
     showToast('已恢复默认示例数据');
@@ -256,11 +317,12 @@ export function useStudyStore() {
       ...prev,
       classes: [],
       subwayShifts: [],
+      personalEvents: [],
       tasks: [],
       dailyOverrides: {},
       logs: [],
     }));
-    showToast('已清空示例课表、排班与任务，保留你的作息和工读设置');
+    showToast('已清空示例课表、排班、行程与任务，保留你的作息和工读设置');
   }, [showToast]);
 
   const importStateJson = useCallback(
@@ -301,6 +363,10 @@ export function useStudyStore() {
     clearClasses,
     addSubwayShift,
     deleteSubwayShift,
+    addPersonalEvent,
+    deletePersonalEvent,
+    importGoogleIcsText,
+    updateReminders,
     resetToDemo,
     clearDemoContent,
     importStateJson,

@@ -56,6 +56,7 @@ export function WeekTimelineView({
     const dow = getDayOfWeek(date);
     const dayClasses = state.classes.filter((c) => c.dayOfWeek === dow);
     const daySubways = state.subwayShifts.filter((s) => s.date === date);
+    const dayEvents = (state.personalEvents ?? []).filter((e) => e.date === date);
 
     // Check weekend lock visual
     const { weekendLockout } = state.settings;
@@ -153,6 +154,26 @@ export function WeekTimelineView({
             <div className="font-semibold truncate">Subway 班次</div>
             <div className="text-[10px] text-slate-200 tabular-nums">
               {formatTimeRange(sub.startMin, sub.endMin)}
+            </div>
+          </div>
+        ))}
+
+        {/* Personal & Synced Google Calendar Events */}
+        {dayEvents.map((ev) => (
+          <div
+            key={ev.id}
+            className="absolute inset-x-1 rounded-lg bg-violet-100/95 border border-violet-300 text-violet-950 px-2 py-1 text-[11px] shadow-2xs overflow-hidden z-20"
+            style={{
+              top: minToTop(ev.startMin),
+              height: spanToHeight(ev.startMin, ev.endMin),
+            }}
+          >
+            <div className="font-semibold truncate">
+              {ev.source === 'google_ics' ? '📅 ' : '🍽️ '}
+              {ev.title}
+            </div>
+            <div className="text-[10px] text-violet-700 tabular-nums">
+              {formatTimeRange(ev.startMin, ev.endMin)}
             </div>
           </div>
         ))}
@@ -295,6 +316,10 @@ export function WeekTimelineView({
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-xs bg-slate-700" />
             Subway 班
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-violet-200 border border-violet-400" />
+            个人/Google行程
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-xs bg-slate-200 border border-slate-300" />

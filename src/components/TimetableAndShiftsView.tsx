@@ -1,17 +1,23 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Briefcase,
+  CalendarHeart,
   CalendarPlus,
   Clock,
   GraduationCap,
+  Link2,
   Plus,
+  RefreshCw,
   Trash2,
+  Upload,
   Utensils,
 } from 'lucide-react';
 import {
   AppState,
   ClassSlot,
   DayOfWeek,
+  PersonalEvent,
+  PersonalEventCategory,
   Subject,
   SubwayShift,
   UserRoutineSettings,
@@ -31,6 +37,10 @@ interface TimetableAndShiftsViewProps {
   todayDate: string;
   onAddSubwayShift: (shift: SubwayShift) => void;
   onDeleteSubwayShift: (id: string) => void;
+  onAddPersonalEvent: (evt: PersonalEvent) => void;
+  onDeletePersonalEvent: (id: string) => void;
+  onImportGoogleIcsText: (icsText: string, sourceUrl?: string) => number;
+  onShowToast: (msg: string) => void;
   onUpdateSettings: (updater: (prev: UserRoutineSettings) => UserRoutineSettings) => void;
   onAddClass: (cls: ClassSlot) => void;
   onDeleteClass: (id: string) => void;
@@ -58,6 +68,10 @@ export function TimetableAndShiftsView({
   todayDate,
   onAddSubwayShift,
   onDeleteSubwayShift,
+  onAddPersonalEvent,
+  onDeletePersonalEvent,
+  onImportGoogleIcsText,
+  onShowToast,
   onUpdateSettings,
   onAddClass,
   onDeleteClass,
@@ -65,6 +79,16 @@ export function TimetableAndShiftsView({
   onAddSubject,
   onDeleteSubject,
 }: TimetableAndShiftsViewProps) {
+  // Personal event & Google Calendar sync state
+  const [evtTitle, setEvtTitle] = useState('');
+  const [evtDate, setEvtDate] = useState(todayDate);
+  const [evtStart, setEvtStart] = useState('18:30');
+  const [evtEnd, setEvtEnd] = useState('20:30');
+  const [evtCategory, setEvtCategory] = useState<PersonalEventCategory>('social');
+  const [googleUrl, setGoogleUrl] = useState(state.reminders.googleIcsUrl ?? '');
+  const [syncingGoogle, setSyncingGoogle] = useState(false);
+  const icsFileRef = useRef<HTMLInputElement>(null);
+
   // Subway custom form state
   const [selectedSubwayDate, setSelectedSubwayDate] = useState(todayDate);
   const [customSubStart, setCustomSubStart] = useState('12:00');
@@ -134,8 +158,225 @@ export function TimetableAndShiftsView({
     setSubjName('');
   };
 
+  const handleAddPersonalEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    const s = timeStrToMin(evtStart);
+    const en = timeStrToMin(evtEnd);
+    if (!evtTitle.trim() || en <= s) return;
+    onAddPersonalEvent({
+      id: `evt-${Date.now()}`,
+      title: evtTitle.trim(),
+      date: evtDate,
+      startMin: s,
+      endMin: en,
+      category: evtCategory,
+      source: 'manual',
+    });
+    setEvtTitle('');
+  };
+
+  const handleSyncGoogleUrl = async () => {
+    const trimmed = googleUrl.trim();
+    if (!trimmed.startsWith('https://calendar.google.com/calendar/ical/')) {
+      onShowToast('请粘贴 Google 日历的 iCal 私密网址（以 https://calendar.google.com/calendar/ical/ 开头）');
+      return;
+    }
+    setSyncingGoogle(true);
+    try {
+      const res = await fetch(`/api/google-ics?url=${encodeURIComponent(trimmed)}`);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+      const icsText = await res.text();
+      onImportGoogleIcsText(icsText, trimmed);
+    } catch (err) {
+      onShowToast(
+        `直连拉取失败（${err instanceof Error ? err.message : '网络限制'}），可使用右侧「上传 .ics 文件」导入`
+      );
+    } finally {
+      setSyncingGoogle(false);
+    }
+  };
+
+  const handleIcsFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImportGoogleIcsText(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const upcomingEvents = (state.personalEvents ?? []).filter((e) => e.date >= todayDate);
+
   return (
     <div className="space-y-6">
+      {/* SECTION 0: Personal Events & Google Calendar Sync */}
+      <section className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <CalendarHeart className="w-4 h-4 text-violet-600" />
+              个人行程日历 & Google 日历同步（约饭 / 聚会 / 外出）
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              直接在这里排约饭外出，或一键同步 Google 日历；所有行程都会自动锁定时间并避开排学习（附带 15 分钟路程缓冲）。
+            </p>
+          </div>
+          <span className="text-xs font-semibold px-3 py-1 rounded-full bg-violet-50 text-violet-800 self-start sm:self-center tabular-nums">
+            未来已录入 {upcomingEvents.length} 条行程
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Manual Personal Event Quick Add */}
+          <form
+            onSubmit={handleAddPersonalEvent}
+            className="rounded-xl bg-violet-50/50 border border-violet-200/70 p-3.5 space-y-2.5"
+          >
+            <div className="text-xs font-semibold text-violet-950">直接添加个人行程（约饭 / 外出）</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                required
+                placeholder="例如：和朋友吃晚饭"
+                value={evtTitle}
+                onChange={(e) => setEvtTitle(e.target.value)}
+                className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+              />
+              <select
+                value={evtCategory}
+                onChange={(e) => setEvtCategory(e.target.value as PersonalEventCategory)}
+                className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+              >
+                <option value="social">🍽️ 约饭聚会</option>
+                <option value="errand">🏥 个人事务</option>
+                <option value="activity">🎉 社团活动</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="date"
+                value={evtDate}
+                onChange={(e) => setEvtDate(e.target.value)}
+                className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white tabular-nums"
+              />
+              <input
+                type="time"
+                value={evtStart}
+                onChange={(e) => setEvtStart(e.target.value)}
+                className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white tabular-nums"
+              />
+              <span className="text-slate-500">至</span>
+              <input
+                type="time"
+                value={evtEnd}
+                onChange={(e) => setEvtEnd(e.target.value)}
+                className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white tabular-nums"
+              />
+              <button
+                type="submit"
+                className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                加入行程
+              </button>
+            </div>
+          </form>
+
+          {/* Google Calendar .ics Sync Card */}
+          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5 text-blue-600" />
+                同步 Google 日历（免重新输入）
+              </span>
+              {state.reminders.lastGoogleSyncAt && (
+                <span className="text-[10px] text-emerald-700 font-medium">
+                  已同步 · {state.reminders.lastGoogleSyncAt.slice(5, 16).replace('T', ' ')}
+                </span>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="url"
+                placeholder="粘贴 Google 日历「iCal 格式的私密网址」(.ics)"
+                value={googleUrl}
+                onChange={(e) => setGoogleUrl(e.target.value)}
+                className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs min-w-0"
+              />
+              <button
+                type="button"
+                onClick={handleSyncGoogleUrl}
+                disabled={syncingGoogle}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingGoogle ? 'animate-spin' : ''}`} />
+                {syncingGoogle ? '拉取中' : '同步'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>
+                获取位置：Google 日历网页版 → 左侧日历「设置和共享」→「iCal 格式的私密网址」
+              </span>
+              <button
+                type="button"
+                onClick={() => icsFileRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-slate-400 text-slate-700 font-semibold shrink-0 cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+                或导入 .ics 文件
+              </button>
+              <input
+                ref={icsFileRef}
+                type="file"
+                accept=".ics,text/calendar"
+                onChange={handleIcsFileUpload}
+                className="hidden"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Upcoming Personal & Google Events List */}
+        {upcomingEvents.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {upcomingEvents.slice(0, 14).map((ev) => (
+              <div
+                key={ev.id}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-violet-50 border border-violet-200/80 text-xs"
+              >
+                <span className="font-semibold text-violet-900">
+                  {ev.source === 'google_ics' ? '📅' : '🍽️'} {ev.title}
+                </span>
+                <span className="text-violet-700 tabular-nums">
+                  {ev.date.slice(5)} {formatTimeRange(ev.startMin, ev.endMin)}
+                </span>
+                {ev.source === 'google_ics' && (
+                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-white text-blue-700 border border-blue-200">
+                    Google
+                  </span>
+                )}
+                <button
+                  onClick={() => onDeletePersonalEvent(ev.id)}
+                  className="text-violet-400 hover:text-red-600 cursor-pointer"
+                  title="删除行程"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* SECTION A: Subway Flexible Weekly Shift Quick Picker */}
       <section className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

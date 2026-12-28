@@ -1,5 +1,5 @@
-import { ScheduledBlock, StudyTask, Subject } from '../types/schedule';
-import { addDays, formatDurationZh, pad2 } from './date';
+import { ScheduledBlock, ScheduleSolution, StudyTask, Subject } from '../types/schedule';
+import { addDays, diffDays, formatDurationZh, pad2 } from './date';
 
 function toIcsLocalDateTime(dateStr: string, minutesFromMidnight: number): string {
   let finalDate = dateStr;
@@ -23,13 +23,16 @@ function escapeIcsText(text: string): string {
 }
 
 /**
- * Generates an RFC 5545 .ics calendar file containing all scheduled study blocks
- * with 15-minute native system alarms and dual-unit (duration + pages/units) targets.
+ * Generates an RFC 5545 .ics calendar file containing:
+ * 1. All scheduled study blocks with 15-minute native alarms + dual-unit targets
+ * 2. Automatic deadline countdown alerts (3 days before & 1 day before each HW/Exam)
+ *    showing exactly how many hours of work remain and how much usable free time is left!
  */
 export function generateStudyIcs(
   blocks: ScheduledBlock[],
   tasks: StudyTask[],
-  subjects: Subject[]
+  subjects: Subject[],
+  solution?: ScheduleSolution
 ): string {
   const taskMap = new Map(tasks.map((t) => [t.id, t]));
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
@@ -41,9 +44,10 @@ export function generateStudyIcs(
     'PRODID:-//StudyOptimizer//OR Time Planner//ZH',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
-    'X-WR-CALNAME:时序优排 · 学习提醒',
+    'X-WR-CALNAME:时序优排 · 学习与截止提醒',
   ];
 
+  // 1. Study Block Events
   for (const blk of blocks) {
     const task = taskMap.get(blk.taskId);
     if (!task) continue;
@@ -86,6 +90,48 @@ export function generateStudyIcs(
       'END:VALARM',
       'END:VEVENT'
     );
+  }
+
+  // 2. Deadline Countdown Reminders (3 days before & 1 day before)
+  if (solution) {
+    for (const task of tasks) {
+      if (task.completed) continue;
+      const sum = solution.taskSummaries[task.id];
+      if (!sum || sum.remainingEffectiveMin <= 0) continue;
+      const subj = subjectMap.get(task.subjectId)?.name ?? '';
+
+      for (const daysBefore of [3, 1]) {
+        const remindDate = addDays(task.dueDate, -daysBefore);
+        if (diffDays(solution.todayDate, remindDate) < 0) continue;
+        const summary = `⏰ 距「${task.title}」截止还有 ${daysBefore} 天 (还差 ${formatDurationZh(sum.remainingEffectiveMin)})`;
+        const desc = [
+          `科目：${subj}`,
+          `截止日期：${task.dueDate}`,
+          `当前还差工时：${formatDurationZh(sum.remainingEffectiveMin)}`,
+          `窗口内可用自由时间：${formatDurationZh(sum.windowAvailableFreeMin)}`,
+          sum.deficitMin >= 15
+            ? `⚠️ 警告：当前存在 ${formatDurationZh(sum.deficitMin)} 缺口，请尽快调整排班或开始推进！`
+            : `✅ 当前排程可按时完成，请按日历时段打卡。`,
+        ].join('\n');
+
+        // Remind at 12:30 PM (right before user's 13:00 study start)
+        lines.push(
+          'BEGIN:VEVENT',
+          `UID:deadline-${task.id}-d${daysBefore}@study-optimizer.local`,
+          `DTSTAMP:${dtStamp}`,
+          `DTSTART:${toIcsLocalDateTime(remindDate, 750)}`,
+          `DTEND:${toIcsLocalDateTime(remindDate, 765)}`,
+          `SUMMARY:${escapeIcsText(summary)}`,
+          `DESCRIPTION:${escapeIcsText(desc)}`,
+          'BEGIN:VALARM',
+          'TRIGGER:PT0M',
+          'ACTION:DISPLAY',
+          `DESCRIPTION:${escapeIcsText(summary)}`,
+          'END:VALARM',
+          'END:VEVENT'
+        );
+      }
+    }
   }
 
   lines.push('END:VCALENDAR');

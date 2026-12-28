@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createInitialAppState } from '../data/defaultState';
 import { getTaskTotalRequiredMin, solveStudySchedule } from './optimizer';
 import { addDays, getDayOfWeek } from '../utils/date';
+import { buildDailyEmailDigest } from '../utils/emailDigest';
 import { generateStudyIcs } from '../utils/ics';
+import { parseGoogleCalendarIcs } from '../utils/icsParser';
 
 describe('Operations Research Study Schedule Optimizer', () => {
   const BASE_DATE = '2026-12-28'; // Monday
@@ -141,14 +143,62 @@ describe('Operations Research Study Schedule Optimizer', () => {
     expect(errAlert!.deficitMin).toBeGreaterThan(0);
   });
 
-  it('generates valid RFC 5545 .ics calendar export with VALARM reminders and cross-midnight handling', () => {
+  it('generates valid RFC 5545 .ics calendar export with VALARM reminders and deadline countdowns', () => {
     const state = createInitialAppState(BASE_DATE);
     const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
-    const ics = generateStudyIcs(sol.blocks, state.tasks, state.subjects);
+    const ics = generateStudyIcs(sol.blocks, state.tasks, state.subjects, sol);
     expect(ics).toContain('BEGIN:VCALENDAR');
     expect(ics).toContain('BEGIN:VEVENT');
     expect(ics).toContain('BEGIN:VALARM');
     expect(ics).toContain('TRIGGER:-PT15M');
+    expect(ics).toContain('截止还有');
     expect(ics).toContain('END:VCALENDAR');
+  });
+
+  it('blocks Personal Events & Google Calendar .ics events with transition buffer and computes task time budgets', () => {
+    const state = createInitialAppState(BASE_DATE);
+    const sampleIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:dinner-with-friends@google.com',
+      'SUMMARY:和大学朋友吃火锅',
+      'DTSTART:20261229T180000',
+      'DTEND:20261229T203000',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:self-exported@study-optimizer.local',
+      'SUMMARY:Should Be Ignored Self Export',
+      'DTSTART:20261229T140000',
+      'DTEND:20261229T150000',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const parsed = parseGoogleCalendarIcs(sampleIcs, BASE_DATE, 28);
+    expect(parsed.length).toBe(1);
+    expect(parsed[0].title).toBe('和大学朋友吃火锅');
+    expect(parsed[0].date).toBe('2026-12-29');
+    expect(parsed[0].startMin).toBe(1080); // 18:00
+    expect(parsed[0].endMin).toBe(1230); // 20:30
+
+    state.personalEvents = parsed;
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+
+    // Free blocks on 2026-12-29 must NOT overlap 18:00–20:45 (event + 15m buffer)
+    const dec29FreeBlocks = sol.blocks.filter((b) => b.date === '2026-12-29' && b.venue === 'free');
+    for (const blk of dec29FreeBlocks) {
+      const overlaps = blk.startMin < 1245 && blk.endMin > 1080;
+      expect(overlaps).toBe(false);
+    }
+
+    // Verify task time-budget calculation and email digest generation
+    const hw2Summary = sol.taskSummaries['task-hw-2'];
+    expect(hw2Summary.windowAvailableFreeMin).toBeGreaterThan(0);
+
+    const digest = buildDailyEmailDigest(state, sol);
+    expect(digest.subject).toContain('时序优排今日提醒');
+    expect(digest.plainText).toContain('截止前你还有');
+    expect(digest.html).toContain('还差工时');
   });
 });

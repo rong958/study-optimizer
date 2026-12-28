@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  Mail,
   Plus,
   Settings,
   Sparkles,
@@ -20,6 +21,7 @@ interface TopBarProps {
   onSelectTab: (tab: NavTab) => void;
   solution: ScheduleSolution;
   onAddTask: () => void;
+  onOpenReminders: () => void;
   onExportIcs: () => void;
   onOpenSettings: () => void;
 }
@@ -29,6 +31,7 @@ export function TopBar({
   onSelectTab,
   solution,
   onAddTask,
+  onOpenReminders,
   onExportIcs,
   onOpenSettings,
 }: TopBarProps) {
@@ -115,12 +118,21 @@ export function TopBar({
           </button>
 
           <button
+            onClick={onOpenReminders}
+            title="作业截止倒计时、剩余可用时间雷达与 Email 提醒"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-sm font-medium transition-colors cursor-pointer"
+          >
+            <Mail className="w-4 h-4 text-blue-600" />
+            <span className="hidden lg:inline">邮件提醒</span>
+          </button>
+
+          <button
             onClick={onExportIcs}
-            title="导出 .ics 到手机或电脑系统日历（带提前 15 分钟闹钟）"
+            title="导出 .ics 到手机或电脑系统日历（带提前 15 分钟闹钟与截止倒计时）"
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-sm font-medium transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4" />
-            <span className="hidden lg:inline">导出日历</span>
+            <span className="hidden xl:inline">导出日历</span>
           </button>
 
           <button

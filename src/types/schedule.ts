@@ -3,6 +3,7 @@ export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sun, 1 = Mon, ..., 6 =
 export type TaskType = 'homework' | 'exam';
 export type TaskDifficulty = 'easy' | 'medium' | 'hard';
 export type BlockVenue = 'free' | 'campus_homework' | 'campus_reading';
+export type PersonalEventCategory = 'social' | 'errand' | 'activity' | 'google';
 
 export interface Subject {
   id: string;
@@ -39,6 +40,30 @@ export interface SubwayShift {
   note?: string;
 }
 
+export interface PersonalEvent {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  startMin: number; // Minutes from 00:00 (can exceed 1440 for late night)
+  endMin: number;
+  category: PersonalEventCategory;
+  source: 'manual' | 'google_ics';
+  location?: string;
+  allDay?: boolean;
+}
+
+export interface EmailReminderConfig {
+  recipientEmail: string;
+  dailySendHour: number; // Default 12 (12:30 before 13:00 study start)
+  browserNotificationsEnabled: boolean;
+  // Optional EmailJS credentials for direct in-browser real email sending
+  emailJsServiceId: string;
+  emailJsTemplateId: string;
+  emailJsPublicKey: string;
+  googleIcsUrl: string;
+  lastGoogleSyncAt?: string;
+}
+
 export interface WeekendLockoutConfig {
   enabled: boolean;
   startDayOfWeek: DayOfWeek; // Default 6 (Sat)
@@ -54,6 +79,7 @@ export interface UserRoutineSettings {
   morningClassCutoffMin: number; // Default 720 (12:00) — morning class blocks all pre-class study
   postClassBreakMin: number; // Default 30
   postSubwayRecoveryMin: number; // Default 45
+  postEventBufferMin: number; // Default 15 (commute/transition buffer after hangouts/events)
   comfortableDailyFreeStudyMin: number; // Default 150 (2.5h)
   hardMaxDailyFreeStudyMin: number; // Default 270 (4.5h)
   minSessionChunkMin: number; // Default 45
@@ -104,7 +130,15 @@ export interface StudyLog {
 export interface TimeInterval {
   startMin: number;
   endMin: number;
-  kind: 'class' | 'subway' | 'subway_recovery' | 'campus_shift' | 'weekend_lock' | 'sleep_rule' | 'free';
+  kind:
+    | 'class'
+    | 'subway'
+    | 'subway_recovery'
+    | 'campus_shift'
+    | 'personal_event'
+    | 'weekend_lock'
+    | 'sleep_rule'
+    | 'free';
   label: string;
   metaId?: string;
 }
@@ -133,6 +167,7 @@ export interface DaySummary {
   campusUsedMin: number;
   campusAbsorbedHomeworkId?: string;
   subwayShifts: SubwayShift[];
+  personalEvents: PersonalEvent[];
   classes: ClassSlot[];
   isWeekendLockedPartial: boolean;
   lowEnergyMode: boolean;
@@ -155,6 +190,10 @@ export interface TaskScheduleSummary {
   campusAbsorbed: boolean;
   sameDayCollisionWith: string[];
   windowStartDate: string;
+  // Exact time-budget metrics for deadline awareness & Email reminders
+  windowAvailableFreeMin: number; // Total free study minutes remaining before due date
+  windowAvailableCampusMin: number; // Total eligible campus work study minutes before due date
+  slackMin: number; // Spare usable budget before deadline (can be negative if overbooked!)
 }
 
 export interface DiagnosticAlert {
@@ -201,7 +240,9 @@ export interface AppState {
   subjects: Subject[];
   classes: ClassSlot[];
   subwayShifts: SubwayShift[];
+  personalEvents: PersonalEvent[];
   tasks: StudyTask[];
   dailyOverrides: Record<string, DailyOverride>;
   logs: StudyLog[];
+  reminders: EmailReminderConfig;
 }

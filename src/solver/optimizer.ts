@@ -3,6 +3,7 @@ import {
   ClassSlot,
   DaySummary,
   DiagnosticAlert,
+  PersonalEvent,
   ScheduledBlock,
   ScheduleSolution,
   StudyTask,
@@ -89,6 +90,7 @@ interface InternalDayModel {
   hasMorningClass: boolean;
   classes: ClassSlot[];
   subwayShifts: SubwayShift[];
+  personalEvents: PersonalEvent[];
   hasCampusShift: boolean;
   campusShiftInterval?: { startMin: number; endMin: number };
   campusUsedMin: number;
@@ -124,6 +126,7 @@ interface InternalDayModel {
 export function solveStudySchedule(state: AppState, options: SolveOptions): ScheduleSolution {
   const t0 = performance.now();
   const { settings, classes, subwayShifts, tasks, dailyOverrides } = state;
+  const personalEvents = state.personalEvents ?? [];
   const todayDate = options.todayDate;
   const horizonDays = options.horizonDays ?? HORIZON_DAYS;
 
@@ -133,6 +136,13 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
     const arr = subwayByDate.get(s.date) ?? [];
     arr.push(s);
     subwayByDate.set(s.date, arr);
+  }
+
+  const eventsByDate = new Map<string, PersonalEvent[]>();
+  for (const ev of personalEvents) {
+    const arr = eventsByDate.get(ev.date) ?? [];
+    arr.push(ev);
+    eventsByDate.set(ev.date, arr);
   }
 
   // ---------------------------------------------------------------------------
@@ -148,6 +158,7 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       .filter((c) => c.dayOfWeek === dow)
       .sort((a, b) => a.startMin - b.startMin);
     const daySubways = (subwayByDate.get(date) ?? []).sort((a, b) => a.startMin - b.startMin);
+    const dayEvents = (eventsByDate.get(date) ?? []).sort((a, b) => a.startMin - b.startMin);
 
     const hasMorningClass = dayClasses.some((c) => c.startMin < settings.morningClassCutoffMin);
     const blocked: TimeInterval[] = [];
@@ -219,6 +230,26 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
           endMin: sub.endMin + settings.postSubwayRecoveryMin,
           kind: 'subway_recovery',
           label: 'Subway 下班回血',
+        });
+      }
+    }
+
+    // 3b. Personal Events & Synced Google Calendar Events (hard blocked + transition buffer)
+    const eventBuffer = settings.postEventBufferMin ?? 15;
+    for (const ev of dayEvents) {
+      blocked.push({
+        startMin: ev.startMin,
+        endMin: ev.endMin,
+        kind: 'personal_event',
+        label: ev.title,
+        metaId: ev.id,
+      });
+      if (!ev.allDay && eventBuffer > 0) {
+        blocked.push({
+          startMin: ev.endMin,
+          endMin: ev.endMin + eventBuffer,
+          kind: 'sleep_rule',
+          label: '行程返程缓冲',
         });
       }
     }
@@ -321,6 +352,7 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       hasMorningClass,
       classes: dayClasses,
       subwayShifts: daySubways,
+      personalEvents: dayEvents,
       hasCampusShift: Boolean(campusShiftInterval),
       campusShiftInterval,
       campusUsedMin: 0,
@@ -940,6 +972,7 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       campusUsedMin: d.campusUsedMin,
       campusAbsorbedHomeworkId: d.campusAbsorbedHomeworkId,
       subwayShifts: d.subwayShifts,
+      personalEvents: d.personalEvents,
       classes: d.classes,
       isWeekendLockedPartial: d.isWeekendLockedPartial,
       lowEnergyMode: d.lowEnergyMode,
@@ -964,6 +997,25 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
     const distinctDays = new Set(allBlocks.filter((b) => b.taskId === task.id).map((b) => b.date)).size;
     totalDeficitMin += deficit;
 
+    const winDaysForBudget = taskWindowDays.get(task.id) ?? [];
+    const windowAvailableFreeMin = winDaysForBudget.reduce(
+      (sum, d) => sum + Math.min(d.initialFreeMin, d.hardDailyCapMin),
+      0
+    );
+    const windowAvailableCampusMin = task.allowCampusWork
+      ? winDaysForBudget.reduce(
+          (sum, d) =>
+            sum +
+            (d.hasCampusShift
+              ? task.type === 'homework' && task.difficulty !== 'hard'
+                ? settings.campusShift.homeworkAbsorbCapMin
+                : settings.campusShift.readingCapMin
+              : 0),
+          0
+        )
+      : 0;
+    const slackMin = windowAvailableFreeMin + windowAvailableCampusMin - remInitial;
+
     taskSummaries[task.id] = {
       taskId: task.id,
       requiredTotalEffectiveMin: reqTotal,
@@ -975,6 +1027,9 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       campusAbsorbed: campusAbsorbedTasks.has(task.id),
       sameDayCollisionWith: sameDayCollisionMap.get(task.id) ?? [],
       windowStartDate: windowStartByTask.get(task.id) ?? todayDate,
+      windowAvailableFreeMin,
+      windowAvailableCampusMin,
+      slackMin,
     };
 
     // Alert 1: Hard Infeasibility (缺口预警)

@@ -8,6 +8,7 @@ export const DEFAULT_ROUTINE_SETTINGS: UserRoutineSettings = {
   morningClassCutoffMin: 720, // 12:00 (morning class locks pre-class study)
   postClassBreakMin: 30,
   postSubwayRecoveryMin: 45,
+  postEventBufferMin: 15,
   comfortableDailyFreeStudyMin: 150, // 2.5h gentle anti-procrastination daily cap
   hardMaxDailyFreeStudyMin: 270, // 4.5h stretch max
   minSessionChunkMin: 45, // Anti-fragmentation
@@ -81,6 +82,18 @@ export function createInitialAppState(baseTodayDate?: string): AppState {
       { id: 'sub-1', date: addDays(today, 1), startMin: 780, endMin: 1080, note: 'Subway 5h 班' },
       { id: 'sub-2', date: addDays(today, 3), startMin: 1020, endMin: 1290, note: 'Subway 4.5h 晚班' },
       { id: 'sub-3', date: addDays(today, 6), startMin: 720, endMin: 990, note: 'Subway 4.5h 午班' },
+    ],
+    // Sample personal/social events (manual or synced from Google Calendar .ics)
+    personalEvents: [
+      {
+        id: 'evt-sample-1',
+        title: '约朋友吃晚饭（示例行程）',
+        date: addDays(today, 1),
+        startMin: 1140, // 19:00
+        endMin: 1260, // 21:00
+        category: 'social',
+        source: 'manual',
+      },
     ],
     tasks: [
       {
@@ -166,5 +179,14 @@ export function createInitialAppState(baseTodayDate?: string): AppState {
     ],
     dailyOverrides: {},
     logs: [],
+    reminders: {
+      recipientEmail: '',
+      dailySendHour: 12,
+      browserNotificationsEnabled: false,
+      emailJsServiceId: '',
+      emailJsTemplateId: '',
+      emailJsPublicKey: '',
+      googleIcsUrl: '',
+    },
   };
 }

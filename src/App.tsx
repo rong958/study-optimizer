@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CalendarDays, CalendarPlus, ClipboardList, Sparkles } from 'lucide-react';
 import { FocusTimerModal } from './components/FocusTimerModal';
+import { RemindersModal } from './components/RemindersModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import { TasksAndExamsView } from './components/TasksAndExamsView';
@@ -17,6 +18,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('today');
   const [activeFocusBlock, setActiveFocusBlock] = useState<ScheduledBlock | null>(null);
   const [editingTask, setEditingTask] = useState<StudyTask | null | 'new'>(null);
+  const [remindersOpen, setRemindersOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const handleExportIcs = () => {
@@ -27,10 +29,13 @@ export default function App() {
     const content = generateStudyIcs(
       store.solution.blocks,
       store.state.tasks,
-      store.state.subjects
+      store.state.subjects,
+      store.solution
     );
     downloadIcsFile(content, `study-plan-${store.solution.todayDate}.ics`);
-    store.showToast(`已导出 ${store.solution.blocks.length} 个提醒事件 (.ics)，可直接导入手机/电脑日历`);
+    store.showToast(
+      `已导出 ${store.solution.blocks.length} 个学习闹钟 + 作业截止倒计时 (.ics)，可直接导入日历`
+    );
   };
 
   const handleQuickLogTask = (task: StudyTask) => {
@@ -71,6 +76,7 @@ export default function App() {
         onSelectTab={setActiveTab}
         solution={store.solution}
         onAddTask={() => setEditingTask('new')}
+        onOpenReminders={() => setRemindersOpen(true)}
         onExportIcs={handleExportIcs}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -120,6 +126,16 @@ export default function App() {
               store.deleteSubwayShift(id);
               store.showToast('已移除 Subway 班次并重算');
             }}
+            onAddPersonalEvent={(evt) => {
+              store.addPersonalEvent(evt);
+              store.showToast(`已添加行程「${evt.title}」，学习排程已自动避开`);
+            }}
+            onDeletePersonalEvent={(id) => {
+              store.deletePersonalEvent(id);
+              store.showToast('已删除个人行程并重算');
+            }}
+            onImportGoogleIcsText={store.importGoogleIcsText}
+            onShowToast={store.showToast}
             onUpdateSettings={store.updateSettings}
             onAddClass={(cls) => {
               store.addClassSlot(cls);
@@ -194,6 +210,17 @@ export default function App() {
             store.upsertTask(task);
             store.showToast('任务已保存，运筹学引擎已更新最优方案');
           }}
+        />
+      )}
+
+      {remindersOpen && (
+        <RemindersModal
+          state={store.state}
+          solution={store.solution}
+          onUpdateReminders={store.updateReminders}
+          onExportIcs={handleExportIcs}
+          onShowToast={store.showToast}
+          onClose={() => setRemindersOpen(false)}
         />
       )}
 

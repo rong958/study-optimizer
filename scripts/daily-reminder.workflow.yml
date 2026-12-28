@@ -1,0 +1,27 @@
+name: Daily Study & Homework Email Reminder
+
+on:
+  schedule:
+    # Runs every day at 12:30 Asia/Taipei (04:30 UTC), right before 13:00 study start
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-reminder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Send Daily Homework & Exam Digest Email
+        env:
+          REMINDER_TO_EMAIL: ${{ secrets.REMINDER_TO_EMAIL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REMINDER_FROM_EMAIL: ${{ secrets.REMINDER_FROM_EMAIL }}
+          GOOGLE_CALENDAR_ICS_URL: ${{ secrets.GOOGLE_CALENDAR_ICS_URL }}
+        run: node scripts/send-email-digest.mjs
