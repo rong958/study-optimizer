@@ -120,6 +120,7 @@ export function MonthCalendarView({
   // Precompute visual bars & shift dots for every visible day cell
   const cellDataMap = useMemo(() => {
     const activeTasks = state.tasks.filter((t) => !t.completed);
+    const completedTasks = state.tasks.filter((t) => Boolean(t.completed));
     const blocksByDate = new Map<string, ScheduledBlock[]>();
     for (const b of solution.blocks) {
       const arr = blocksByDate.get(b.date) ?? [];
@@ -199,6 +200,22 @@ export function MonthCalendarView({
               priority: 2,
             });
           }
+        }
+      }
+
+      // A2. Completed / Historical Deadlines (soft muted tag so imported past month E3 events show cleanly!)
+      for (const t of completedTasks) {
+        if (t.dueDate === date) {
+          pills.push({
+            id: `done-${t.id}`,
+            text: `✓ ${t.title}`,
+            shortMobileText: t.type === 'exam' ? '已考' : '已交',
+            bgClass: t.type === 'exam' ? 'bg-rose-50' : 'bg-slate-100',
+            textClass: t.type === 'exam' ? 'text-rose-500' : 'text-slate-500',
+            mobileBgClass: t.type === 'exam' ? 'bg-rose-50' : 'bg-slate-100',
+            mobileTextClass: t.type === 'exam' ? 'text-rose-500' : 'text-slate-500',
+            priority: 8,
+          });
         }
       }
 
@@ -317,6 +334,7 @@ export function MonthCalendarView({
   const selBlocks = solution.blocks
     .filter((b) => b.date === selectedDate)
     .sort((a, b) => a.startMin - b.startMin);
+  const selDueTasks = state.tasks.filter((t) => t.dueDate === selectedDate);
   const selSummary = solution.daySummaries[selectedDate];
   const selHasCampus =
     selSummary?.hasCampusShift ??
@@ -533,6 +551,49 @@ export function MonthCalendarView({
 
           {/* Day Schedule Blocks (Clean 2-Line Cards, Inline Click-to-Edit!) */}
           <div className="space-y-2.5">
+            {/* Deadlines falling on this exact date (including imported E3 assignments/quizzes) */}
+            {selDueTasks.map((t) => {
+              const subj = subjectMap.get(t.subjectId);
+              const isExam = t.type === 'exam';
+              return (
+                <div
+                  key={`sel-due-${t.id}`}
+                  onClick={() => onEditTask(t)}
+                  className={`rounded-xl border p-3.5 cursor-pointer transition-colors space-y-1 ${
+                    t.completed
+                      ? 'bg-slate-50 border-slate-200/80 opacity-85'
+                      : isExam
+                        ? 'bg-rose-50 border-rose-200'
+                        : 'bg-blue-50 border-blue-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span
+                      className={`font-bold ${
+                        t.completed
+                          ? 'text-slate-500'
+                          : isExam
+                            ? 'text-rose-700'
+                            : 'text-blue-700'
+                      }`}
+                    >
+                      {t.completed
+                        ? '✓ 已截止 / 完成'
+                        : isExam
+                          ? '🎯 考试日'
+                          : '📌 交作业截止'}
+                      {subj ? ` · ${subj.name}` : ''}
+                    </span>
+                    <span className="text-slate-400 font-medium">编辑 ›</span>
+                  </div>
+                  <div className="text-[15px] font-bold text-slate-900">{t.title}</div>
+                  {t.notes && (
+                    <div className="text-xs text-slate-500 line-clamp-2">{t.notes}</div>
+                  )}
+                </div>
+              );
+            })}
+
             {/* Fixed Classes on this day (Editable!) */}
             {selClasses.map((cls) => {
               const subj = subjectMap.get(cls.subjectId);
@@ -859,7 +920,8 @@ export function MonthCalendarView({
               );
             })}
 
-            {selClasses.length === 0 &&
+            {selDueTasks.length === 0 &&
+              selClasses.length === 0 &&
               selSubways.length === 0 &&
               selEvents.length === 0 &&
               selBlocks.length === 0 &&

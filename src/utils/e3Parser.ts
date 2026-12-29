@@ -29,33 +29,45 @@ function parseDateVal(rawValue: string, params: string): { dateStr: string; minu
   return { dateStr: toDateStr(dt), minutes: dt.getHours() * 60 + dt.getMinutes() };
 }
 
-const E3_PALETTE = ['#2563EB', '#0D9488', '#7C3AED', '#D97706', '#E11D48', '#059669', '#0284C7'];
+const E3_PALETTE = ['#2563EB', '#0D9488', '#7C3AED', '#D97706', '#E11D48', '#059669', '#0284C7', '#9333EA'];
 
 export interface ParsedE3Result {
   newSubjects: Subject[];
   tasks: StudyTask[];
+  upcomingCount: number;
+  pastCount: number;
+  skippedOpensCount: number;
 }
 
 /**
  * Safely parses a read-only NYCU E3 (Moodle) .ics calendar feed into StudyTask assignments & exams.
- * Never handles or requires passwords — strictly reads exported VEVENT titles, course categories, and due dates.
+ * - Imports events across [today - 60d, today + 180d] so current-month historical exports display cleanly
+ * - Marks past deadlines as completed so they show on the calendar without clogging future study plans
+ * - Skips redundant Moodle quiz-open announcements ("啟用" / "opens") so only real deadlines appear
+ * - Formats NYCU CATEGORIES like "1151.517509" cleanly as "课号 517509"
  */
 export function parseNycuE3Ics(
   icsText: string,
   todayDate: string,
   existingSubjects: Subject[],
   defaults: { hwLeadDays: number; examLeadDays: number; examMinPrepDays: number },
-  horizonDays = 60
+  pastDaysWindow = 60,
+  futureDaysWindow = 180
 ): ParsedE3Result {
   const lines = unfoldLines(icsText);
-  const maxDate = addDays(todayDate, horizonDays);
+  const minDate = addDays(todayDate, -pastDaysWindow);
+  const maxDate = addDays(todayDate, futureDaysWindow);
 
-  const subjectByName = new Map<string, Subject>();
+  const subjectByKey = new Map<string, Subject>();
   for (const s of existingSubjects) {
-    subjectByName.set(s.name.toLowerCase(), s);
+    subjectByKey.set(s.name.toLowerCase(), s);
+    if (s.code) subjectByKey.set(s.code.toLowerCase(), s);
   }
   const newSubjects: Subject[] = [];
   const tasks: StudyTask[] = [];
+  let upcomingCount = 0;
+  let pastCount = 0;
+  let skippedOpensCount = 0;
 
   let inEvent = false;
   let uid = '';
@@ -68,25 +80,37 @@ export function parseNycuE3Ics(
   let dtEndParams = '';
 
   const ensureSubject = (rawCourseName: string): Subject => {
-    // Strip NYCU Moodle semester prefix like "[114下] " or "(1142)" if present
-    const cleaned = rawCourseName
-      .replace(/^\[[^\]]+\]\s*/, '')
-      .replace(/^\([^)]+\)\s*/, '')
-      .trim();
-    const finalName = cleaned || existingSubjects[0]?.name || 'E3 课程';
-    const key = finalName.toLowerCase();
-    const found = subjectByName.get(key);
+    const trimmed = rawCourseName.trim();
+    // Handle NYCU Moodle format like "1151.517509" -> code "517509", name "课号 517509"
+    const nycuMatch = trimmed.match(/^\d{4}\.(\d{5,7})$/);
+    let finalName: string;
+    let code: string;
+    if (nycuMatch) {
+      code = nycuMatch[1];
+      finalName = `课号 ${nycuMatch[1]}`;
+    } else {
+      const cleaned = trimmed
+        .replace(/^\[[^\]]+\]\s*/, '')
+        .replace(/^\([^)]+\)\s*/, '')
+        .trim();
+      finalName = cleaned || existingSubjects[0]?.name || 'E3 课程';
+      code = finalName.slice(0, 6).toUpperCase();
+    }
+
+    const found =
+      subjectByKey.get(finalName.toLowerCase()) ?? subjectByKey.get(code.toLowerCase());
     if (found) return found;
 
     const created: Subject = {
-      id: `subj-e3-${Date.now()}-${newSubjects.length}`,
+      id: `subj-e3-${code}-${newSubjects.length}`,
       name: finalName,
-      code: finalName.slice(0, 4).toUpperCase(),
+      code,
       color: E3_PALETTE[(existingSubjects.length + newSubjects.length) % E3_PALETTE.length],
       defaultUnit: '部分',
       defaultUnitsPerHour: 2,
     };
-    subjectByName.set(key, created);
+    subjectByKey.set(finalName.toLowerCase(), created);
+    subjectByKey.set(code.toLowerCase(), created);
     newSubjects.push(created);
     return created;
   };
@@ -97,12 +121,26 @@ export function parseNycuE3Ics(
     if (!rawDate) return;
     const parsed = parseDateVal(rawDate, rawParams);
     if (!parsed) return;
-    if (parsed.dateStr < todayDate || parsed.dateStr > maxDate) return;
+    if (parsed.dateStr < minDate || parsed.dateStr > maxDate) return;
 
     const rawTitle = unescapeIcs(summary) || 'E3 待办事项';
-    // Clean common Moodle suffixes like " 截止" / " is due"
-    const cleanTitle = rawTitle.replace(/\s*(is due|已截止|截止)$/i, '').trim() || rawTitle;
+
+    // Skip redundant Moodle open notifications ("Unit 6 Quiz 啟用", "Quiz-05 opens")
+    if (/(啟用|启用|opens)$/i.test(rawTitle)) {
+      skippedOpensCount++;
+      return;
+    }
+
+    // Clean common Moodle deadline suffixes
+    const cleanTitle =
+      rawTitle
+        .replace(/\s*(is due|closes|關閉|关闭|已截止|截止)$/i, '')
+        .trim() || rawTitle;
+
     const isExam = /考|測驗|测验|exam|quiz|midterm|final|test/i.test(cleanTitle);
+    const isPast = parsed.dateStr < todayDate;
+    if (isPast) pastCount++;
+    else upcomingCount++;
 
     const subj = ensureSubject(unescapeIcs(categories));
     const safeUid = (uid || `${parsed.dateStr}-${cleanTitle}`).trim();
@@ -116,8 +154,8 @@ export function parseNycuE3Ics(
       subjectId: subj.id,
       coupledSubjectIds: [],
       examMultiplier: 1,
-      baseEffectiveMin: isExam ? 240 : 90,
-      completedEffectiveMin: 0,
+      baseEffectiveMin: isExam ? 180 : 90,
+      completedEffectiveMin: isPast ? (isExam ? 180 : 90) : 0,
       dueDate: parsed.dateStr,
       dueTimeMin: parsed.minutes,
       leadDays: isExam ? defaults.examLeadDays : defaults.hwLeadDays,
@@ -127,8 +165,8 @@ export function parseNycuE3Ics(
       unitLabel: isExam ? '页' : '部分',
       totalUnits: 0,
       completedUnits: 0,
-      notes: description ? unescapeIcs(description).slice(0, 140) : '同步自 NYCU E3 行事历',
-      completed: false,
+      notes: description ? unescapeIcs(description).slice(0, 180) : '同步自 NYCU E3 行事历',
+      completed: isPast,
     });
   };
 
@@ -176,5 +214,8 @@ export function parseNycuE3Ics(
   return {
     newSubjects,
     tasks: tasks.sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+    upcomingCount,
+    pastCount,
+    skippedOpensCount,
   };
 }

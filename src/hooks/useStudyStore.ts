@@ -358,14 +358,16 @@ export function useStudyStore() {
 
   const importNycuE3IcsText = useCallback(
     (icsText: string, sourceUrl?: string) => {
-      let syncedCount = 0;
+      // Parse synchronously using current state so toast reports the exact count immediately!
+      const parsed = parseNycuE3Ics(icsText, clock.studyDate, state.subjects, {
+        hwLeadDays: state.settings.defaultHomeworkLeadDays,
+        examLeadDays: state.settings.defaultExamLeadDays,
+        examMinPrepDays: state.settings.defaultExamMinPrepDays,
+      });
+
       setState((prev) => {
-        const parsed = parseNycuE3Ics(icsText, clock.studyDate, prev.subjects, {
-          hwLeadDays: prev.settings.defaultHomeworkLeadDays,
-          examLeadDays: prev.settings.defaultExamLeadDays,
-          examMinPrepDays: prev.settings.defaultExamMinPrepDays,
-        });
-        syncedCount = parsed.tasks.length;
+        const existingSubjIds = new Set(prev.subjects.map((s) => s.id));
+        const subjectsToAdd = parsed.newSubjects.filter((s) => !existingSubjIds.has(s.id));
         const existingByUid = new Map(
           prev.tasks.filter((t) => t.externalUid).map((t) => [t.externalUid!, t])
         );
@@ -373,7 +375,6 @@ export function useStudyStore() {
         for (const incoming of parsed.tasks) {
           const prevTask = incoming.externalUid ? existingByUid.get(incoming.externalUid) : undefined;
           if (prevTask) {
-            // Preserve user progress & completion while updating dueDate/title
             const idx = mergedTasks.findIndex((t) => t.id === prevTask.id);
             if (idx !== -1) {
               mergedTasks[idx] = {
@@ -389,7 +390,7 @@ export function useStudyStore() {
         }
         return {
           ...prev,
-          subjects: [...prev.subjects, ...parsed.newSubjects],
+          subjects: [...prev.subjects, ...subjectsToAdd],
           tasks: mergedTasks,
           reminders: {
             ...prev.reminders,
@@ -398,10 +399,27 @@ export function useStudyStore() {
           },
         };
       });
-      showToast(`已安全同步 NYCU E3 共 ${syncedCount} 项作业/测验，月历已画出准备条`);
-      return syncedCount;
+
+      const total = parsed.tasks.length;
+      if (total === 0) {
+        showToast('未在此 .ics 档中找到有效作业/测验事件（请确认汇出范围包含课程事件）');
+      } else if (parsed.upcomingCount === 0 && parsed.pastCount > 0) {
+        showToast(`已导入 NYCU E3 共 ${total} 项（均为本月已截止记录，已显示在月历上）`);
+      } else {
+        showToast(
+          `已同步 NYCU E3 共 ${total} 项（${parsed.upcomingCount} 项待办 + ${parsed.pastCount} 项历史记录）`
+        );
+      }
+      return total;
     },
-    [clock.studyDate, showToast]
+    [
+      clock.studyDate,
+      state.subjects,
+      state.settings.defaultHomeworkLeadDays,
+      state.settings.defaultExamLeadDays,
+      state.settings.defaultExamMinPrepDays,
+      showToast,
+    ]
   );
 
   const updateReminders = useCallback(

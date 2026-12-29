@@ -222,21 +222,35 @@ describe('Operations Research Study Schedule Optimizer', () => {
     const satDate = '2027-01-02';
     expect(sol.daySummaries[satDate].isWeekendLockedPartial).toBe(false);
 
-    // Parse sample NYCU E3 Moodle .ics calendar export
+    // Parse real NYCU E3 Moodle .ics format (including past current-month records, 1151.xxxxxx course codes, and opens/closes quiz pairs)
     const e3Ics = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
       'BEGIN:VEVENT',
-      'UID:12345@e3p.nycu.edu.tw',
-      'SUMMARY:Homework 4 - Simplex Method 截止',
-      'CATEGORIES:[115上] 作業研究',
-      'DTSTART:20270104T155500Z',
-      'DTEND:20270104T155500Z',
+      'UID:81864@e3p.nycu.edu.tw',
+      'SUMMARY:第12週作業',
+      'DTSTART:20261201T010000Z',
+      'DTEND:20261201T010000Z',
+      'CATEGORIES:1151.517509',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:84485@e3p.nycu.edu.tw',
+      'SUMMARY:Unit 6 Quiz 啟用',
+      'DTSTART:20261216T160000Z',
+      'DTEND:20261216T160000Z',
+      'CATEGORIES:1151.562024',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:84486@e3p.nycu.edu.tw',
+      'SUMMARY:Unit 6 Quiz 關閉',
+      'DTSTART:20261223T090000Z',
+      'DTEND:20261223T090000Z',
+      'CATEGORIES:1151.562024',
       'END:VEVENT',
       'BEGIN:VEVENT',
       'UID:67890@e3p.nycu.edu.tw',
       'SUMMARY:Midterm Exam',
-      'CATEGORIES:[115上] 統計學',
+      'CATEGORIES:1151.517213',
       'DTSTART:20270112T010000Z',
       'DTEND:20270112T030000Z',
       'END:VEVENT',
@@ -248,10 +262,17 @@ describe('Operations Research Study Schedule Optimizer', () => {
       examLeadDays: 14,
       examMinPrepDays: 3,
     });
-    expect(parsed.tasks.length).toBe(2);
-    expect(parsed.tasks[0].type).toBe('homework');
-    expect(parsed.tasks[0].title).toBe('Homework 4 - Simplex Method');
+    // Skips "Unit 6 Quiz 啟用", imports 2 past Dec events (completed: true) + 1 future Jan exam (completed: false)
+    expect(parsed.skippedOpensCount).toBe(1);
+    expect(parsed.pastCount).toBe(2);
+    expect(parsed.upcomingCount).toBe(1);
+    expect(parsed.tasks.length).toBe(3);
+    expect(parsed.tasks[0].title).toBe('第12週作業');
+    expect(parsed.tasks[0].completed).toBe(true);
+    expect(parsed.tasks[1].title).toBe('Unit 6 Quiz');
     expect(parsed.tasks[1].type).toBe('exam');
-    expect(parsed.tasks[1].minPrepDays).toBe(3);
+    expect(parsed.tasks[2].type).toBe('exam');
+    expect(parsed.tasks[2].completed).toBe(false);
+    expect(parsed.newSubjects.some((s) => s.name === '课号 517509')).toBe(true);
   });
 });
