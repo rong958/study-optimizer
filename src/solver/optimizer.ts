@@ -1418,22 +1418,22 @@ export function analyzeDeferralImpact(
     severity = 'collision';
     summary =
       affectedTaskTitles.length > 0
-        ? `会挤爆「${affectedTaskTitles.slice(0, 2).join('、')}」，总缺口达 ${formatDurationZh(deficitAfterMin)}，建议现在至少先做 1/3！`
-        : `拖到后面时间会不够（缺口 ${formatDurationZh(selfDeficit)}），建议今天先推进一部分！`;
+        ? `拖到这天会挤到「${affectedTaskTitles.slice(0, 2).join('、')}」，时间不够写完（还少 ${formatDurationZh(deficitAfterMin)}），建议今天先做一点！`
+        : `拖到这天时间会不够写完（还少 ${formatDurationZh(selfDeficit)}），建议今天先做一点！`;
   } else if (affectedTaskTitles.length > 0 || pushedOverComfort || examCompression || netSlackFromRefMin < 120) {
     severity = 'quality_drop';
     if (affectedTaskTitles.length > 0) {
-      summary = `会挤压「${affectedTaskTitles[0]}」的预备节奏，复习质量可能下降`;
+      summary = `会挤到「${affectedTaskTitles[0]}」的准备时间，后面会比较赶、容易影响质量`;
     } else if (pushedOverComfort) {
-      summary = `单日专注峰值将飙升至 ${formatDurationZh(peakLoadAfterMin)}，后面会赶工、质量下降`;
+      summary = `后面每天要连续赶工 ${formatDurationZh(peakLoadAfterMin)}，容易太累影响质量`;
     } else if (examCompression) {
-      summary = `考试复习天数会被压缩，临考临时抱佛脚风险升高`;
+      summary = `考试准备天数会被压缩，后面容易变成临时抱佛脚`;
     } else {
-      summary = `届时余裕仅剩 ${formatDurationZh(Math.max(0, netSlackFromRefMin))}，容错空间很窄`;
+      summary = `扣掉其他事后，做完只多出 ${formatDurationZh(Math.max(0, netSlackFromRefMin))}，时间会有点紧`;
     }
   } else {
     severity = 'safe';
-    summary = `暂不影响后续作业或考试质量，届时净余裕约 +${formatDurationZh(netSlackFromRefMin)}`;
+    summary = `不会影响后面的作业或考试，做完还多出 ${formatDurationZh(netSlackFromRefMin)}`;
   }
 
   return {

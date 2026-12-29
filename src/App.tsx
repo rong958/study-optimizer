@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { CalendarDays, CalendarRange, SlidersHorizontal } from 'lucide-react';
+import { CalendarDays, CalendarRange, ListTodo, SlidersHorizontal } from 'lucide-react';
 import { CustomRulesView } from './components/CustomRulesView';
 import { FocusTimerModal } from './components/FocusTimerModal';
 import { MonthCalendarView } from './components/MonthCalendarView';
 import { QuickAddModal } from './components/QuickAddModal';
 import { RemindersModal } from './components/RemindersModal';
 import { TaskEditorModal } from './components/TaskEditorModal';
+import { TodoPrepView } from './components/TodoPrepView';
 import { MainView, TopBar } from './components/TopBar';
 import { WeekTimelineView } from './components/WeekTimelineView';
 import { useStudyStore } from './hooks/useStudyStore';
@@ -136,7 +137,20 @@ export default function App() {
               store.clearTaskDeferralOnDate(taskId, d);
               store.showToast('已恢复该日排程');
             }}
+            onOpenTodoView={() => setActiveView('todo')}
             onOpenRules={() => setActiveView('rules')}
+          />
+        )}
+
+        {activeView === 'todo' && (
+          <TodoPrepView
+            state={store.state}
+            solution={store.solution}
+            onStartFocus={(blk) => setActiveFocusBlock(blk)}
+            onEditTask={(t) => setEditingTask(t)}
+            onAddTask={() => setQuickAddDate(selectedDate)}
+            onSetTaskProgressFraction={store.setTaskProgressFraction}
+            onToggleComplete={store.toggleTaskComplete}
           />
         )}
 
@@ -182,13 +196,14 @@ export default function App() {
         )}
       </main>
 
-      {/* Minimal 3-Tab Mobile Bottom Bar (Matching Figma Screen 3!) */}
+      {/* Clean 4-Tab Mobile Bottom Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom">
-        <div className="grid grid-cols-3 px-4 pt-2 pb-1.5 gap-2">
+        <div className="grid grid-cols-4 px-2 pt-2 pb-1.5 gap-1">
           {[
             { id: 'month', label: '月历', icon: CalendarDays },
+            { id: 'todo', label: '待办', icon: ListTodo },
             { id: 'week', label: '周视图', icon: CalendarRange },
-            { id: 'rules', label: '自定义规则', icon: SlidersHorizontal },
+            { id: 'rules', label: '规则', icon: SlidersHorizontal },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeView === item.id;
@@ -196,7 +211,7 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveView(item.id as MainView)}
-                className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors cursor-pointer ${
                   active ? 'bg-blue-50 text-blue-600' : 'text-slate-500'
                 }`}
               >

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Calculator, X } from 'lucide-react';
 import {
   ClassSlot,
@@ -51,6 +51,7 @@ export function QuickAddModal({
   const [coupledIds, setCoupledIds] = useState<string[]>([]);
   const [examMultiplier, setExamMultiplier] = useState(1);
   const [dueDate, setDueDate] = useState(addDays(defaultDate, defaultHomeworkLeadDays));
+  const [dueTime, setDueTime] = useState('23:59');
   const [baseHours, setBaseHours] = useState(1.5);
   const [leadDays, setLeadDays] = useState(defaultHomeworkLeadDays);
   const [minPrepDays, setMinPrepDays] = useState(1);
@@ -72,6 +73,14 @@ export function QuickAddModal({
   const [clsStart, setClsStart] = useState('09:00');
   const [clsEnd, setClsEnd] = useState('11:00');
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const currentSubject = subjects.find((s) => s.id === subjectId);
 
   const handleTaskTypeSwitch = (next: TaskType) => {
@@ -79,6 +88,7 @@ export function QuickAddModal({
     setLeadDays(next === 'exam' ? defaultExamLeadDays : defaultHomeworkLeadDays);
     setMinPrepDays(next === 'exam' ? defaultExamMinPrepDays : 1);
     setDueDate(addDays(defaultDate, next === 'exam' ? defaultExamLeadDays : defaultHomeworkLeadDays));
+    setDueTime(next === 'exam' ? '09:00' : '23:59');
     setBaseHours(next === 'exam' ? 4 : 1.5);
     if (next === 'homework') {
       setCoupledIds([]);
@@ -112,7 +122,7 @@ export function QuickAddModal({
       baseEffectiveMin: Math.max(15, Math.round(baseHours * 60)),
       completedEffectiveMin: 0,
       dueDate,
-      dueTimeMin: taskType === 'exam' ? 540 : 1439,
+      dueTimeMin: timeToMin(dueTime),
       leadDays: Math.max(1, leadDays),
       minPrepDays: taskType === 'exam' ? Math.max(2, minPrepDays) : 1,
       difficulty,
@@ -169,8 +179,14 @@ export function QuickAddModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-xl overflow-hidden max-h-[92dvh] flex flex-col">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-xl overflow-hidden max-h-[92dvh] flex flex-col"
+      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <h3 className="font-bold text-slate-900 text-base">新增日程</h3>
@@ -262,13 +278,26 @@ export function QuickAddModal({
 
                 <label className="block">
                   <span className="text-xs font-medium text-slate-600 block mb-1">
-                    {taskType === 'exam' ? '考试日期' : '截止日期'}
+                    {taskType === 'exam' ? '考试日期' : '交作业日期'}
                   </span>
                   <input
                     type="date"
                     required
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm tabular-nums"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-600 block mb-1">
+                    {taskType === 'exam' ? '考试时间' : '截止时间'}
+                  </span>
+                  <input
+                    type="time"
+                    required
+                    value={dueTime}
+                    onChange={(e) => setDueTime(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm tabular-nums"
                   />
                 </label>

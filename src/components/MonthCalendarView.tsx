@@ -46,6 +46,7 @@ interface MonthCalendarViewProps {
   onSetTaskProgressFraction: (taskId: string, fraction: number, dateStr: string) => void;
   onDeferTaskOnDate: (taskId: string, dateStr: string) => void;
   onClearTaskDeferral: (taskId: string, dateStr: string) => void;
+  onOpenTodoView: () => void;
   onOpenRules: () => void;
 }
 
@@ -94,6 +95,7 @@ export function MonthCalendarView({
   onSetTaskProgressFraction,
   onDeferTaskOnDate,
   onClearTaskDeferral,
+  onOpenTodoView,
   onOpenRules,
 }: MonthCalendarViewProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -180,18 +182,18 @@ export function MonthCalendarView({
         state.personalEvents.some((e) => e.date === date);
       if (hasOuting) dots.push({ color: '#7C3AED', title: '自定义外出 / 行程' });
 
-      // 2. Visual Pills (Deadlines -> Scheduled Study Sessions -> Soft Prep Window Bars)
+      // 2. ULTRA-CLEAN Month Grid Pills: ONLY Deadlines (Exam / Homework due with time) + Personal Outings + Completed!
+      //    All prep-window strips now live cleanly in the dedicated "待办与预备" Gantt page!
       const pills: VisualPill[] = [];
-      const coveredTaskIds = new Set<string>();
 
-      // A. Deadlines on this exact date (Highest visual priority!)
+      // A. Deadlines on this exact date (Exam / Homework due with exact time!)
       for (const t of activeTasks) {
         if (t.dueDate === date) {
-          coveredTaskIds.add(t.id);
+          const timeSuffix = formatMinutes(t.dueTimeMin);
           if (t.type === 'exam') {
             pills.push({
               id: `due-${t.id}`,
-              text: `🎯 ${t.examMultiplier > 1 ? '联考' : '考试'} · ${t.title}`,
+              text: `🎯 ${t.title} ${timeSuffix}`,
               shortMobileText: '考试',
               bgClass: 'bg-rose-600',
               textClass: 'text-white',
@@ -203,7 +205,7 @@ export function MonthCalendarView({
           } else {
             pills.push({
               id: `due-${t.id}`,
-              text: `📌 交作业 · ${t.title}`,
+              text: `📌 ${t.title} ${timeSuffix}`,
               shortMobileText: '作业',
               bgClass: 'bg-blue-600',
               textClass: 'text-white',
@@ -216,7 +218,7 @@ export function MonthCalendarView({
         }
       }
 
-      // A2. Completed / Historical Deadlines (soft muted tag so imported past month E3 events show cleanly!)
+      // A2. Completed / Historical Deadlines (soft muted tag)
       for (const t of completedTasks) {
         if (t.dueDate === date) {
           pills.push({
@@ -227,92 +229,12 @@ export function MonthCalendarView({
             textClass: t.type === 'exam' ? 'text-rose-500' : 'text-slate-500',
             mobileBgClass: t.type === 'exam' ? 'bg-rose-50' : 'bg-slate-100',
             mobileTextClass: t.type === 'exam' ? 'text-rose-500' : 'text-slate-500',
-            priority: 8,
-          });
-        }
-      }
-
-      // B. Scheduled study sessions on this day
-      for (const blk of dayBlocks) {
-        const t = taskMap.get(blk.taskId);
-        if (!t) continue;
-        coveredTaskIds.add(t.id);
-        const hrs = Math.round((blk.effectiveMin / 60) * 10) / 10;
-
-        if (blk.venue === 'campus_homework') {
-          pills.push({
-            id: `blk-${blk.id}`,
-            text: `工读清空 · ${t.title}`,
-            shortMobileText: '工读',
-            bgClass: 'bg-amber-100',
-            textClass: 'text-amber-900',
-            mobileBgClass: 'bg-amber-100',
-            mobileTextClass: 'text-amber-800',
-            bold: true,
-            priority: 3,
-          });
-        } else if (t.type === 'exam') {
-          const sess = examSessionIndex.get(`${t.id}|${date}`);
-          const prefix = sess ? `备考 ${sess.idx}/${sess.total}` : '备考';
-          pills.push({
-            id: `blk-${blk.id}`,
-            text: `${prefix} · ${t.title} ${hrs}h`,
-            shortMobileText: '备考',
-            bgClass: 'bg-rose-100',
-            textClass: 'text-rose-800',
-            mobileBgClass: 'bg-rose-100',
-            mobileTextClass: 'text-rose-700',
-            bold: true,
-            priority: 3,
-          });
-        } else {
-          pills.push({
-            id: `blk-${blk.id}`,
-            text: `准备 · ${t.title} ${hrs}h`,
-            shortMobileText: '准备',
-            bgClass: 'bg-blue-100',
-            textClass: 'text-blue-800',
-            mobileBgClass: 'bg-blue-100',
-            mobileTextClass: 'text-blue-700',
-            bold: true,
             priority: 4,
           });
         }
       }
 
-      // C. Soft visual prep-window bars across days so user sees AT A GLANCE when prep starts!
-      for (const t of activeTasks) {
-        if (coveredTaskIds.has(t.id)) continue;
-        const winStart = addDays(t.dueDate, -t.leadDays);
-        if (date >= winStart && date < t.dueDate) {
-          const isStart = date === winStart;
-          if (t.type === 'exam') {
-            pills.push({
-              id: `win-${t.id}`,
-              text: isStart ? `← 开始备考 · ${t.title}` : `${t.title} 备考期`,
-              shortMobileText: '备考',
-              bgClass: 'bg-rose-50/90',
-              textClass: isStart ? 'text-rose-600' : 'text-rose-400',
-              mobileBgClass: 'bg-rose-50',
-              mobileTextClass: 'text-rose-500',
-              priority: 6,
-            });
-          } else {
-            pills.push({
-              id: `win-${t.id}`,
-              text: isStart ? `← 作业准备期 · ${t.title}` : `${t.title} 准备期`,
-              shortMobileText: '准备',
-              bgClass: 'bg-blue-50/90',
-              textClass: isStart ? 'text-blue-600' : 'text-blue-400',
-              mobileBgClass: 'bg-blue-50',
-              mobileTextClass: 'text-blue-500',
-              priority: 7,
-            });
-          }
-        }
-      }
-
-      // D. Personal manual events (like dinner with friends)
+      // B. Personal manual events (like dinner with friends)
       for (const ev of state.personalEvents.filter((e) => e.date === date)) {
         pills.push({
           id: `ev-${ev.id}`,
@@ -322,7 +244,7 @@ export function MonthCalendarView({
           textClass: 'text-violet-700',
           mobileBgClass: 'bg-violet-100',
           mobileTextClass: 'text-violet-700',
-          priority: 5,
+          priority: 3,
         });
       }
 
@@ -330,7 +252,7 @@ export function MonthCalendarView({
       result.set(date, { dots, pills });
     }
     return result;
-  }, [calendarDates, state, solution, taskMap]);
+  }, [calendarDates, state, solution]);
 
   // Selected Day Drawer Data
   const selDow = getDayOfWeek(selectedDate);
@@ -447,16 +369,16 @@ export function MonthCalendarView({
 
   return (
     <div className="space-y-3">
-      {/* Whisper-Quiet 1-Line Legend Strip (Matching Figma Screen 1) */}
+      {/* Whisper-Quiet 1-Line Legend Strip (Ultra-Clean Calendar Legend) */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200/70 font-medium">
             <span className="w-2 h-2 rounded-full bg-rose-600" />
-            考试 & 备考条
+            考试日
           </span>
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 font-medium">
             <span className="w-2 h-2 rounded-full bg-blue-600" />
-            作业 & 准备条
+            交作业日
           </span>
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 font-medium">
             <span className="w-2 h-2 rounded-full bg-amber-500" />
@@ -1051,18 +973,46 @@ export function MonthCalendarView({
                     </button>
                   </div>
 
+                  {/* Labeled Visual Progress Bar right inside scheduled study card */}
+                  {(() => {
+                    const totalReq = getTaskTotalRequiredMin(task);
+                    const donePct =
+                      totalReq > 0
+                        ? Math.min(100, Math.round((task.completedEffectiveMin / totalReq) * 100))
+                        : 100;
+                    const remMin = Math.max(0, totalReq - task.completedEffectiveMin);
+                    return (
+                      <div className="space-y-1 pt-0.5">
+                        <div className="flex items-center justify-between text-[11px] text-slate-600 tabular-nums">
+                          <span>已完成 {donePct}%</span>
+                          <span>还差 {formatDurationZh(remMin)}</span>
+                        </div>
+                        <div className="h-1.5 bg-white/80 rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.max(4, donePct)}%`,
+                              backgroundColor: isExam ? '#E11D48' : '#2563EB',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Quick Fractional Progress & Deferral Pills */}
                   {renderProgressPills(task)}
                 </div>
               );
             })}
 
-            {/* Active Tasks in Prep Window on this Day (so 1/4, 1/5 ALWAYS have action & progress options!) */}
+            {/* Active Tasks in Prep Window on this Day (with clear visual progress bar!) */}
             {selPrepWindowTasks.map((task) => {
               const isExam = task.type === 'exam';
               const totalReq = getTaskTotalRequiredMin(task);
               const pct =
                 totalReq > 0 ? Math.min(100, Math.round((task.completedEffectiveMin / totalReq) * 100)) : 0;
+              const remMin = Math.max(0, totalReq - task.completedEffectiveMin);
               const daysLeftFromSel = diffDays(selectedDate, task.dueDate);
               const syntheticBlock: ScheduledBlock = {
                 id: `manual-${task.id}-${selectedDate}`,
@@ -1071,7 +1021,7 @@ export function MonthCalendarView({
                 startMin: 1140,
                 endMin: 1200,
                 venue: 'free',
-                effectiveMin: Math.min(60, Math.max(30, totalReq - task.completedEffectiveMin)),
+                effectiveMin: Math.min(60, Math.max(30, remMin)),
                 reasonTag: '自选推进',
               };
 
@@ -1089,7 +1039,7 @@ export function MonthCalendarView({
                       {isExam ? '🎯 备考期内 · 可选推进' : '📌 作业准备期内 · 可选推进'}
                     </span>
                     <span className="text-slate-500 tabular-nums">
-                      进度 {pct}% · 距截止 {daysLeftFromSel} 天
+                      {task.dueDate.slice(5)} {formatMinutes(task.dueTimeMin)}（剩 {daysLeftFromSel} 天）
                     </span>
                   </div>
 
@@ -1104,6 +1054,23 @@ export function MonthCalendarView({
                       <Play className="w-3 h-3 fill-current" />
                       现在做
                     </button>
+                  </div>
+
+                  {/* Labeled Visual Progress Bar */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 tabular-nums">
+                      <span>完成进度 {pct}%</span>
+                      <span>还差 {formatDurationZh(remMin)}</span>
+                    </div>
+                    <div className="h-2 bg-white rounded-full overflow-hidden border border-slate-200/60">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.max(4, pct)}%`,
+                          backgroundColor: isExam ? '#E11D48' : '#2563EB',
+                        }}
+                      />
+                    </div>
                   </div>
 
                   {renderProgressPills(task)}
@@ -1125,31 +1092,34 @@ export function MonthCalendarView({
               )}
           </div>
 
-          {/* Clean Graphic Upcoming Deadlines Progress List (Dynamic to Selected Date!) */}
+          {/* Clean Plain-Language Upcoming Deadlines Progress List (No misleading 7-day pill!) */}
           <div className="border-t border-slate-100 pt-4 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">
                 {isViewingFutureDay
-                  ? `若拖到 ${selectedDate.slice(5).replace('-', '/')} 的剩余评估`
+                  ? `如果拖到 ${selectedDate.slice(5).replace('-', '/')} 还没做`
                   : '近期作业与考试一览'}
               </h3>
-              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md tabular-nums">
-                7天净可用 {formatDurationZh(solution.metrics.next7DaysNetFreeMin)}
-              </span>
+              <button
+                onClick={onOpenTodoView}
+                className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+              >
+                看预备图表 ›
+              </button>
             </div>
             {upcomingTasks.length === 0 ? (
               <p className="text-xs text-slate-400">暂无待完成任务，点右上角「+ 新增」添加。</p>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 {upcomingTasks.map((t) => {
                   const totalReq = getTaskTotalRequiredMin(t);
+                  const remWork = Math.max(0, totalReq - t.completedEffectiveMin);
                   const pct =
                     totalReq > 0
                       ? Math.min(100, Math.round((t.completedEffectiveMin / totalReq) * 100))
                       : 100;
                   const daysLeftFromRef = diffDays(effectiveRefDate, t.dueDate);
                   const sum = solution.taskSummaries[t.id];
-                  // Compute date-relative impact when user clicks a future day (like 1/4 or 1/5!)
                   const refImpact = isViewingFutureDay
                     ? analyzeDeferralImpact(state, solution, t.id, effectiveRefDate, false)
                     : null;
@@ -1160,10 +1130,10 @@ export function MonthCalendarView({
 
                   const latestLabel = sum
                     ? sum.latestStartDate <= today
-                      ? '今天必须动手'
+                      ? '今天就要开始做'
                       : diffDays(today, sum.latestStartDate) === 1
-                        ? '最晚明天动手'
-                        : `最晚 ${sum.latestStartDate.slice(5).replace('-', '/')} 动手`
+                        ? '最晚明天开始'
+                        : `最晚 ${sum.latestStartDate.slice(5).replace('-', '/')} 开始`
                     : '';
 
                   const effectiveRisk = refImpact
@@ -1181,14 +1151,14 @@ export function MonthCalendarView({
                         ? '🟠'
                         : '🟢';
 
-                  const displaySlackMin = refImpact
+                  const displayExtraMin = refImpact
                     ? refImpact.netSlackFromRefMin
                     : (sum?.slackMin ?? 0);
 
-                  const slackText =
-                    displaySlackMin < 0
-                      ? `净可用缺 ${formatDurationZh(-displaySlackMin)}`
-                      : `余裕 +${formatDurationZh(displaySlackMin)}`;
+                  const plainBalanceText =
+                    displayExtraMin < 0
+                      ? `还少 ${formatDurationZh(-displayExtraMin)}`
+                      : `做完多出 ${formatDurationZh(displayExtraMin)}`;
 
                   return (
                     <button
@@ -1200,41 +1170,45 @@ export function MonthCalendarView({
                         <span className="font-bold text-slate-800 group-hover:text-blue-600 truncate">
                           {isExam ? '🎯 ' : '📌 '}
                           {t.title}
-                          {isExam && t.examMultiplier > 1 ? ` (×${t.examMultiplier})` : ''}
                         </span>
                         <span
                           className="text-xs font-bold tabular-nums shrink-0"
                           style={{ color: barColor }}
                         >
-                          {t.dueDate.slice(5).replace('-', '/')} ·{' '}
-                          {daysLeftFromRef === 0
-                            ? '当天截止'
-                            : isViewingFutureDay
-                              ? `从该日剩 ${daysLeftFromRef} 天`
-                              : `剩 ${daysLeftFromRef} 天`}
+                          {t.dueDate.slice(5).replace('-', '/')} {formatMinutes(t.dueTimeMin)} ·{' '}
+                          {daysLeftFromRef === 0 ? '当天截止' : `剩 ${daysLeftFromRef} 天`}
                         </span>
                       </div>
-                      <div
-                        className="h-2 rounded-full overflow-hidden"
-                        style={{ backgroundColor: trackColor }}
-                      >
+
+                      {/* Explicitly labeled progress bar */}
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] text-slate-500 tabular-nums">
+                          <span>已完成 {pct}%</span>
+                          <span>还要做 {formatDurationZh(remWork)}</span>
+                        </div>
                         <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${Math.max(8, pct)}%`,
-                            backgroundColor: barColor,
-                          }}
-                        />
+                          className="h-2 rounded-full overflow-hidden"
+                          style={{ backgroundColor: trackColor }}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.max(6, pct)}%`,
+                              backgroundColor: barColor,
+                            }}
+                          />
+                        </div>
                       </div>
+
                       <div className="text-xs text-slate-600 tabular-nums flex items-center justify-between gap-2">
                         <span className="truncate">
                           {riskDot}{' '}
                           {refImpact
                             ? refImpact.severity === 'collision'
-                              ? '拖到这天会撞车！'
+                              ? '拖到这天时间不够！'
                               : refImpact.severity === 'quality_drop'
-                                ? '拖到这天质量会降'
-                                : `届时可用 ${formatDurationZh(refImpact.availableFreeFromRefMin)}`
+                                ? '拖到这天后面会很赶'
+                                : `还有 ${formatDurationZh(refImpact.availableFreeFromRefMin)} 空闲`
                             : latestLabel}
                         </span>
                         <span
@@ -1246,11 +1220,14 @@ export function MonthCalendarView({
                                 : 'text-emerald-700'
                           }`}
                         >
-                          {!isViewingFutureDay && sum?.campusAbsorbed ? '工读可做完' : slackText}
+                          {!isViewingFutureDay && sum?.campusAbsorbed
+                            ? '工读可顺手做完'
+                            : plainBalanceText}
                         </span>
                       </div>
+
                       {refImpact && refImpact.severity !== 'safe' && (
-                        <div className="text-[11px] text-amber-800 bg-amber-50/90 rounded-lg px-2 py-1">
+                        <div className="text-[11px] text-amber-900 bg-amber-50/90 rounded-lg px-2.5 py-1.5 leading-relaxed">
                           {refImpact.summary}
                         </div>
                       )}

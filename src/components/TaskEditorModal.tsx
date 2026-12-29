@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Calculator, X } from 'lucide-react';
 import { StudyTask, Subject, TaskDifficulty, TaskType } from '../types/schedule';
-import { addDays, formatDurationZh } from '../utils/date';
+import { addDays, formatDurationZh, formatMinutes } from '../utils/date';
 
 interface TaskEditorModalProps {
   subjects: Subject[];
@@ -36,6 +36,9 @@ export function TaskEditorModal({
   const [dueDate, setDueDate] = useState(
     initialTask?.dueDate ?? addDays(todayDate, type === 'exam' ? 14 : 7)
   );
+  const [dueTime, setDueTime] = useState(
+    initialTask ? formatMinutes(initialTask.dueTimeMin, false) : type === 'exam' ? '09:00' : '23:59'
+  );
   const [leadDays, setLeadDays] = useState<number>(
     initialTask?.leadDays ?? (type === 'exam' ? 14 : 7)
   );
@@ -54,6 +57,14 @@ export function TaskEditorModal({
   const [totalUnits, setTotalUnits] = useState<number>(initialTask?.totalUnits ?? 0);
   const [notes, setNotes] = useState(initialTask?.notes ?? '');
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const currentSubject = subjects.find((s) => s.id === subjectId);
 
   const handleTypeSwitch = (nextType: TaskType) => {
@@ -62,6 +73,7 @@ export function TaskEditorModal({
       setLeadDays(nextType === 'exam' ? 14 : 7);
       setMinPrepDays(nextType === 'exam' ? 3 : 1);
       setDueDate(addDays(todayDate, nextType === 'exam' ? 14 : 7));
+      setDueTime(nextType === 'exam' ? '09:00' : '23:59');
       setBaseHours(nextType === 'exam' ? 4 : 1.5);
       if (nextType === 'homework') {
         setCoupledSubjectIds([]);
@@ -108,7 +120,10 @@ export function TaskEditorModal({
       baseEffectiveMin: Math.max(15, Math.round(baseHours * 60)),
       completedEffectiveMin: initialTask?.completedEffectiveMin ?? 0,
       dueDate,
-      dueTimeMin: type === 'exam' ? 540 : 1439,
+      dueTimeMin: (() => {
+        const [h, m] = dueTime.split(':').map(Number);
+        return (h || 0) * 60 + (m || 0);
+      })(),
       leadDays: Math.max(1, leadDays),
       minPrepDays: type === 'exam' ? Math.max(2, minPrepDays) : 1,
       difficulty,
@@ -123,8 +138,14 @@ export function TaskEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-xl overflow-hidden max-h-[92dvh] flex flex-col">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-xl overflow-hidden max-h-[92dvh] flex flex-col"
+      >
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <h3 className="font-bold text-slate-900 text-base">
             {initialTask ? '编辑作业 / 考试' : '添加作业或考试'}
@@ -200,13 +221,26 @@ export function TaskEditorModal({
 
             <label className="block">
               <span className="text-xs font-medium text-slate-600 block mb-1">
-                {type === 'exam' ? '考试日期' : '交作业截止日'}
+                {type === 'exam' ? '考试日期' : '交作业日期'}
               </span>
               <input
                 type="date"
                 required
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 block mb-1">
+                {type === 'exam' ? '考试时间' : '截止时间'}
+              </span>
+              <input
+                type="time"
+                required
+                value={dueTime}
+                onChange={(e) => setDueTime(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm tabular-nums"
               />
             </label>

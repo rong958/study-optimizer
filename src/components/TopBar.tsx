@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Mail, Plus, SlidersHorizontal } from 'lucide
 import { ScheduleSolution } from '../types/schedule';
 import { formatDurationZh } from '../utils/date';
 
-export type MainView = 'month' | 'week' | 'rules';
+export type MainView = 'month' | 'todo' | 'week' | 'rules';
 
 interface TopBarProps {
   activeView: MainView;
@@ -75,6 +75,9 @@ export function TopBar({
             </div>
           )}
 
+          {activeView === 'todo' && (
+            <span className="font-bold text-slate-900 text-base sm:text-lg">待办与预备时间</span>
+          )}
           {activeView === 'week' && (
             <span className="font-bold text-slate-900 text-base sm:text-lg">周时间轴</span>
           )}
@@ -83,21 +86,31 @@ export function TopBar({
           )}
         </div>
 
-        {/* Center: Clean 2-View Switcher (Desktop) */}
+        {/* Center: Clean 3-View Switcher (Desktop) */}
         <div className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl shrink-0">
           <button
             onClick={() => onSelectView('month')}
-            className={`px-4 py-1.5 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
               activeView === 'month'
                 ? 'bg-white text-blue-600 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            月历总览
+            月历
+          </button>
+          <button
+            onClick={() => onSelectView('todo')}
+            className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
+              activeView === 'todo'
+                ? 'bg-white text-blue-600 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            待办与预备
           </button>
           <button
             onClick={() => onSelectView('week')}
-            className={`px-4 py-1.5 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
               activeView === 'week'
                 ? 'bg-white text-blue-600 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -111,11 +124,11 @@ export function TopBar({
         <div className="flex items-center gap-2 shrink-0">
           {solution.status === 'infeasible' && (
             <button
-              onClick={onOpenReminders}
+              onClick={() => onSelectView('todo')}
               className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold cursor-pointer"
-              title="查看时间缺口与调整建议"
+              title="查看哪些作业时间不够"
             >
-              ⚠️ 缺口 {formatDurationZh(solution.metrics.totalDeficitMin)}
+              ⚠️ 时间不够（还少 {formatDurationZh(solution.metrics.totalDeficitMin)}）
             </button>
           )}
 
