@@ -91,6 +91,7 @@ interface InternalDayModel {
   classes: ClassSlot[];
   subwayShifts: SubwayShift[];
   personalEvents: PersonalEvent[];
+  weeklyLockoutsActive: Array<{ id: string; label: string; startMin: number; endMin: number }>;
   hasCampusShift: boolean;
   campusShiftInterval?: { startMin: number; endMin: number };
   campusUsedMin: number;
@@ -254,36 +255,89 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       }
     }
 
-    // 4. Weekend fixed lockout (e.g., Sat 19:30 -> Sun 19:00)
+    // 4. Fully Customizable Weekly Lockout / Outing Rules (no hardcoded Sat/Sun!)
     let isWeekendLockedPartial = false;
-    if (settings.weekendLockout.enabled) {
-      const { startDayOfWeek, startMin, endDayOfWeek, endMin } = settings.weekendLockout;
-      if (dow === startDayOfWeek) {
-        blocked.push({
-          startMin,
-          endMin: settings.latestStudyMin,
-          kind: 'weekend_lock',
-          label: '周末固定外出锁定',
-        });
-        isWeekendLockedPartial = true;
-      }
-      if (dow === endDayOfWeek) {
-        blocked.push({
-          startMin: 0,
-          endMin: endMin,
-          kind: 'weekend_lock',
-          label: '周末外出返程前锁定',
-        });
-        isWeekendLockedPartial = true;
+    const weeklyLockoutsActive: Array<{ id: string; label: string; startMin: number; endMin: number }> = [];
+    for (const rule of settings.weeklyLockouts ?? []) {
+      if (!rule.enabled) continue;
+      if (rule.startDayOfWeek === rule.endDayOfWeek) {
+        if (dow === rule.startDayOfWeek && rule.endMin > rule.startMin) {
+          blocked.push({
+            startMin: rule.startMin,
+            endMin: rule.endMin,
+            kind: 'weekend_lock',
+            label: rule.label || '自定义外出',
+            metaId: rule.id,
+          });
+          weeklyLockoutsActive.push({
+            id: rule.id,
+            label: rule.label || '自定义外出',
+            startMin: rule.startMin,
+            endMin: rule.endMin,
+          });
+          isWeekendLockedPartial = true;
+        }
+      } else {
+        // Cross-day weekly rule (e.g. Sat 19:30 -> Sun 19:00, or Fri 20:00 -> Sat 14:00)
+        const spanDays = (rule.endDayOfWeek - rule.startDayOfWeek + 7) % 7;
+        const offsetFromStart = (dow - rule.startDayOfWeek + 7) % 7;
+        if (offsetFromStart === 0) {
+          blocked.push({
+            startMin: rule.startMin,
+            endMin: settings.latestStudyMin,
+            kind: 'weekend_lock',
+            label: rule.label || '自定义外出',
+            metaId: rule.id,
+          });
+          weeklyLockoutsActive.push({
+            id: rule.id,
+            label: rule.label || '自定义外出',
+            startMin: rule.startMin,
+            endMin: settings.latestStudyMin,
+          });
+          isWeekendLockedPartial = true;
+        } else if (offsetFromStart === spanDays) {
+          blocked.push({
+            startMin: 0,
+            endMin: rule.endMin,
+            kind: 'weekend_lock',
+            label: `${rule.label || '自定义外出'}（返程前）`,
+            metaId: rule.id,
+          });
+          weeklyLockoutsActive.push({
+            id: rule.id,
+            label: `${rule.label || '自定义外出'}（返程前）`,
+            startMin: 0,
+            endMin: rule.endMin,
+          });
+          isWeekendLockedPartial = true;
+        } else if (offsetFromStart > 0 && offsetFromStart < spanDays) {
+          blocked.push({
+            startMin: 0,
+            endMin: settings.latestStudyMin,
+            kind: 'weekend_lock',
+            label: rule.label || '自定义外出',
+            metaId: rule.id,
+          });
+          weeklyLockoutsActive.push({
+            id: rule.id,
+            label: rule.label || '自定义外出',
+            startMin: 0,
+            endMin: settings.latestStudyMin,
+          });
+          isWeekendLockedPartial = true;
+        }
       }
     }
 
-    // 5. Campus Work-Study shift (fixed weekly days + date override)
+    // 5. Campus Work-Study shift (fixed weekly days + enabled toggle + date override)
     const campusOverride = settings.campusShift.dateOverrides[date];
     const hasCampusShift =
-      campusOverride?.disabled === true
+      settings.campusShift.enabled === false
         ? false
-        : campusOverride !== undefined || settings.campusShift.daysOfWeek.includes(dow);
+        : campusOverride?.disabled === true
+          ? false
+          : campusOverride !== undefined || settings.campusShift.daysOfWeek.includes(dow);
 
     let campusShiftInterval: { startMin: number; endMin: number } | undefined;
     if (hasCampusShift) {
@@ -353,6 +407,7 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       classes: dayClasses,
       subwayShifts: daySubways,
       personalEvents: dayEvents,
+      weeklyLockoutsActive,
       hasCampusShift: Boolean(campusShiftInterval),
       campusShiftInterval,
       campusUsedMin: 0,
@@ -973,6 +1028,7 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       campusAbsorbedHomeworkId: d.campusAbsorbedHomeworkId,
       subwayShifts: d.subwayShifts,
       personalEvents: d.personalEvents,
+      weeklyLockoutsActive: d.weeklyLockoutsActive,
       classes: d.classes,
       isWeekendLockedPartial: d.isWeekendLockedPartial,
       lowEnergyMode: d.lowEnergyMode,

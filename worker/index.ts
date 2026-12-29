@@ -1,8 +1,10 @@
 /**
  * Cloudflare Worker entrypoint for Study Optimizer (时序优排)
  * Serves static SPA assets via env.ASSETS and provides a strictly allowlisted
- * /api/google-ics relay so the browser can sync Google Calendar Secret iCal URLs
- * without CORS restrictions.
+ * /api/ics-proxy (and legacy /api/google-ics) relay for read-only .ics feeds:
+ *   - NYCU E3 Moodle Calendar (https://e3p.nycu.edu.tw/, https://e3.nycu.edu.tw/)
+ *   - Google Calendar Secret iCal (https://calendar.google.com/calendar/ical/)
+ * Never handles or stores user passwords.
  */
 
 export interface Env {
@@ -11,11 +13,17 @@ export interface Env {
   };
 }
 
+const ALLOWED_ICS_PREFIXES = [
+  'https://e3p.nycu.edu.tw/',
+  'https://e3.nycu.edu.tw/',
+  'https://calendar.google.com/calendar/ical/',
+];
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === '/api/google-ics') {
+    if (url.pathname === '/api/ics-proxy' || url.pathname === '/api/google-ics') {
       if (request.method === 'OPTIONS') {
         return new Response(null, {
           status: 204,
@@ -27,11 +35,12 @@ export default {
       }
 
       const target = url.searchParams.get('url') ?? '';
-      if (!target.startsWith('https://calendar.google.com/calendar/ical/')) {
+      const allowed = ALLOWED_ICS_PREFIXES.some((prefix) => target.startsWith(prefix));
+      if (!allowed) {
         return Response.json(
           {
             error:
-              '仅允许同步 Google 日历 iCal 网址 (https://calendar.google.com/calendar/ical/...)',
+              '仅允许同步 NYCU E3 行事历 (e3p.nycu.edu.tw) 或 Google 日历 iCal 唯读网址',
           },
           { status: 400 }
         );
@@ -39,11 +48,11 @@ export default {
 
       try {
         const upstream = await fetch(target, {
-          headers: { 'User-Agent': 'StudyOptimizer-CalendarSync/1.0' },
+          headers: { 'User-Agent': 'StudyOptimizer-CalendarSync/2.0' },
         });
         if (!upstream.ok) {
           return Response.json(
-            { error: `Google 日历拉取失败 (HTTP ${upstream.status})` },
+            { error: `行事历拉取失败 (HTTP ${upstream.status})` },
             { status: upstream.status }
           );
         }
@@ -58,8 +67,7 @@ export default {
       } catch (err) {
         return Response.json(
           {
-            error:
-              err instanceof Error ? err.message : '拉取 Google 日历时发生网络错误',
+            error: err instanceof Error ? err.message : '拉取行事历时发生网络错误',
           },
           { status: 502 }
         );

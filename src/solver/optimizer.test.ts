@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createInitialAppState } from '../data/defaultState';
 import { getTaskTotalRequiredMin, solveStudySchedule } from './optimizer';
 import { addDays, getDayOfWeek } from '../utils/date';
+import { parseNycuE3Ics } from '../utils/e3Parser';
 import { buildDailyEmailDigest } from '../utils/emailDigest';
 import { generateStudyIcs } from '../utils/ics';
 import { parseGoogleCalendarIcs } from '../utils/icsParser';
@@ -200,5 +201,57 @@ describe('Operations Research Study Schedule Optimizer', () => {
     expect(digest.subject).toContain('时序优排今日提醒');
     expect(digest.plainText).toContain('截止前你还有');
     expect(digest.html).toContain('还差工时');
+  });
+
+  it('supports customizable weekly lockout rules (non-Sat/Sun) and parses NYCU E3 Moodle .ics deadlines', () => {
+    const state = createInitialAppState(BASE_DATE);
+    // Replace Sat/Sun lockout with custom Wednesday 13:00–16:00 rest block
+    state.settings.weeklyLockouts = [
+      {
+        id: 'custom-wed',
+        label: '周三社团',
+        enabled: true,
+        startDayOfWeek: 3,
+        startMin: 780,
+        endDayOfWeek: 3,
+        endMin: 960,
+      },
+    ];
+    const sol = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+    // Saturday evening is now FREE (no longer hardcoded!)
+    const satDate = '2027-01-02';
+    expect(sol.daySummaries[satDate].isWeekendLockedPartial).toBe(false);
+
+    // Parse sample NYCU E3 Moodle .ics calendar export
+    const e3Ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:12345@e3p.nycu.edu.tw',
+      'SUMMARY:Homework 4 - Simplex Method 截止',
+      'CATEGORIES:[115上] 作業研究',
+      'DTSTART:20270104T155500Z',
+      'DTEND:20270104T155500Z',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:67890@e3p.nycu.edu.tw',
+      'SUMMARY:Midterm Exam',
+      'CATEGORIES:[115上] 統計學',
+      'DTSTART:20270112T010000Z',
+      'DTEND:20270112T030000Z',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const parsed = parseNycuE3Ics(e3Ics, BASE_DATE, state.subjects, {
+      hwLeadDays: 7,
+      examLeadDays: 14,
+      examMinPrepDays: 3,
+    });
+    expect(parsed.tasks.length).toBe(2);
+    expect(parsed.tasks[0].type).toBe('homework');
+    expect(parsed.tasks[0].title).toBe('Homework 4 - Simplex Method');
+    expect(parsed.tasks[1].type).toBe('exam');
+    expect(parsed.tasks[1].minPrepDays).toBe(3);
   });
 });

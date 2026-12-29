@@ -9,6 +9,7 @@ interface TaskEditorModalProps {
   initialTask?: StudyTask;
   onClose: () => void;
   onSave: (task: StudyTask) => void;
+  onDelete?: (taskId: string) => void;
 }
 
 export function TaskEditorModal({
@@ -17,6 +18,7 @@ export function TaskEditorModal({
   initialTask,
   onClose,
   onSave,
+  onDelete,
 }: TaskEditorModalProps) {
   const defaultSubj = subjects[0];
   const [type, setType] = useState<TaskType>(initialTask?.type ?? 'homework');
@@ -397,20 +399,36 @@ export function TaskEditorModal({
           />
           </div>
 
-          <div className="px-5 py-3.5 border-t border-slate-100 bg-white flex justify-end gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium cursor-pointer"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-xs cursor-pointer"
-            >
-              保存并立即重新优化
-            </button>
+          <div className="px-5 py-3.5 border-t border-slate-100 bg-white flex items-center justify-between gap-2 shrink-0">
+            <div>
+              {initialTask && onDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDelete(initialTask.id);
+                    onClose();
+                  }}
+                  className="px-3 py-2 rounded-xl text-red-600 hover:bg-red-50 text-xs font-semibold cursor-pointer"
+                >
+                  删除此任务
+                </button>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-xs cursor-pointer"
+              >
+                保存并更新月历
+              </button>
+            </div>
           </div>
         </form>
       </div>

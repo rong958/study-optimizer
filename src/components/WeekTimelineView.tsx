@@ -57,11 +57,8 @@ export function WeekTimelineView({
     const dayClasses = state.classes.filter((c) => c.dayOfWeek === dow);
     const daySubways = state.subwayShifts.filter((s) => s.date === date);
     const dayEvents = (state.personalEvents ?? []).filter((e) => e.date === date);
-
-    // Check weekend lock visual
-    const { weekendLockout } = state.settings;
-    const isSatLock = weekendLockout.enabled && dow === weekendLockout.startDayOfWeek;
-    const isSunLock = weekendLockout.enabled && dow === weekendLockout.endDayOfWeek;
+    const activeLockouts = summary?.weeklyLockoutsActive ?? [];
+    const hasEarlyLockout = activeLockouts.some((lk) => lk.startMin === 0);
 
     return (
       <div
@@ -85,7 +82,7 @@ export function WeekTimelineView({
         ))}
 
         {/* Morning pre-13:00 rest / no-class soft shade */}
-        {!dayClasses.some((c) => c.startMin < state.settings.morningClassCutoffMin) && !isSunLock && (
+        {!dayClasses.some((c) => c.startMin < state.settings.morningClassCutoffMin) && !hasEarlyLockout && (
           <div
             className="absolute inset-x-0 bg-slate-50/80 pointer-events-none"
             style={{
@@ -95,29 +92,19 @@ export function WeekTimelineView({
           />
         )}
 
-        {/* Weekend Lockout Hard Shade */}
-        {isSatLock && (
+        {/* Customizable Weekly Lockouts / Outings */}
+        {activeLockouts.map((lk) => (
           <div
+            key={lk.id}
             className="absolute inset-x-1 rounded-lg bg-slate-200/75 border border-slate-300/80 px-1.5 py-1 text-[10px] text-slate-600 font-medium overflow-hidden"
             style={{
-              top: minToTop(weekendLockout.startMin),
-              height: spanToHeight(weekendLockout.startMin, END_MIN),
+              top: minToTop(Math.max(START_MIN, lk.startMin)),
+              height: spanToHeight(Math.max(START_MIN, lk.startMin), Math.min(END_MIN, lk.endMin)),
             }}
           >
-            周末固定外出锁定
+            {lk.label}
           </div>
-        )}
-        {isSunLock && (
-          <div
-            className="absolute inset-x-1 rounded-lg bg-slate-200/75 border border-slate-300/80 px-1.5 py-1 text-[10px] text-slate-600 font-medium overflow-hidden"
-            style={{
-              top: minToTop(START_MIN),
-              height: spanToHeight(START_MIN, weekendLockout.endMin),
-            }}
-          >
-            周末外出返程前 (19:00 后可学)
-          </div>
-        )}
+        ))}
 
         {/* Fixed Classes */}
         {dayClasses.map((cls) => {

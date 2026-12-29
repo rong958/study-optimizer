@@ -1,25 +1,57 @@
 import { useState } from 'react';
-import { CalendarDays, CalendarPlus, ClipboardList, Sparkles } from 'lucide-react';
+import { CalendarDays, CalendarRange, SlidersHorizontal } from 'lucide-react';
+import { CustomRulesView } from './components/CustomRulesView';
 import { FocusTimerModal } from './components/FocusTimerModal';
+import { MonthCalendarView } from './components/MonthCalendarView';
+import { QuickAddModal } from './components/QuickAddModal';
 import { RemindersModal } from './components/RemindersModal';
-import { SettingsModal } from './components/SettingsModal';
 import { TaskEditorModal } from './components/TaskEditorModal';
-import { TasksAndExamsView } from './components/TasksAndExamsView';
-import { TimetableAndShiftsView } from './components/TimetableAndShiftsView';
-import { TodayPanel } from './components/TodayPanel';
-import { NavTab, TopBar } from './components/TopBar';
+import { MainView, TopBar } from './components/TopBar';
 import { WeekTimelineView } from './components/WeekTimelineView';
 import { useStudyStore } from './hooks/useStudyStore';
 import { ScheduledBlock, StudyTask } from './types/schedule';
+import { parseDateStr } from './utils/date';
 import { downloadIcsFile, generateStudyIcs } from './utils/ics';
 
 export default function App() {
   const store = useStudyStore();
-  const [activeTab, setActiveTab] = useState<NavTab>('today');
+  const todayObj = parseDateStr(store.solution.todayDate);
+
+  // Default hero view is Month Calendar (per user preference + Figma design!)
+  const [activeView, setActiveView] = useState<MainView>('month');
+  const [viewYear, setViewYear] = useState(todayObj.getFullYear());
+  const [viewMonth, setViewMonth] = useState(todayObj.getMonth());
+  const [selectedDate, setSelectedDate] = useState(store.solution.todayDate);
+
   const [activeFocusBlock, setActiveFocusBlock] = useState<ScheduledBlock | null>(null);
-  const [editingTask, setEditingTask] = useState<StudyTask | null | 'new'>(null);
+  const [quickAddDate, setQuickAddDate] = useState<string | null>(null);
+  const [editingTask, setEditingTask] = useState<StudyTask | null>(null);
   const [remindersOpen, setRemindersOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const handlePrevMonth = () => {
+    if (viewMonth === 0) {
+      setViewYear((y) => y - 1);
+      setViewMonth(11);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (viewMonth === 11) {
+      setViewYear((y) => y + 1);
+      setViewMonth(0);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  const handleJumpToday = () => {
+    const t = parseDateStr(store.solution.todayDate);
+    setViewYear(t.getFullYear());
+    setViewMonth(t.getMonth());
+    setSelectedDate(store.solution.todayDate);
+  };
 
   const handleExportIcs = () => {
     if (store.solution.blocks.length === 0) {
@@ -33,34 +65,8 @@ export default function App() {
       store.solution
     );
     downloadIcsFile(content, `study-plan-${store.solution.todayDate}.ics`);
-    store.showToast(
-      `已导出 ${store.solution.blocks.length} 个学习闹钟 + 作业截止倒计时 (.ics)，可直接导入日历`
-    );
+    store.showToast(`已导出 ${store.solution.blocks.length} 个日历闹钟 (.ics)`);
   };
-
-  const handleQuickLogTask = (task: StudyTask) => {
-    // Open FocusTimerModal with a synthetic block for immediate manual logging
-    const syntheticBlock: ScheduledBlock = {
-      id: `quick-${task.id}`,
-      taskId: task.id,
-      date: store.solution.todayDate,
-      startMin: store.clock.currentMin,
-      endMin: store.clock.currentMin + 45,
-      venue: 'free',
-      effectiveMin: 45,
-      targetUnits: task.totalUnits > 0 ? Math.max(1, Math.round(task.totalUnits / 5)) : undefined,
-      unitLabel: task.unitLabel,
-      reasonTag: '手动进度打卡',
-    };
-    setActiveFocusBlock(syntheticBlock);
-  };
-
-  const mobileNavItems: Array<{ id: NavTab; label: string; icon: typeof Sparkles }> = [
-    { id: 'today', label: '今日', icon: Sparkles },
-    { id: 'week', label: '周视图', icon: CalendarDays },
-    { id: 'schedule', label: '排班/课表', icon: CalendarPlus },
-    { id: 'tasks', label: '任务/考试', icon: ClipboardList },
-  ];
 
   const activeFocusTask = activeFocusBlock
     ? store.state.tasks.find((t) => t.id === activeFocusBlock.taskId)
@@ -69,44 +75,63 @@ export default function App() {
     ? store.state.subjects.find((s) => s.id === activeFocusTask.subjectId)
     : undefined;
 
+  const monthLabel = `${viewYear} 年 ${viewMonth + 1} 月`;
+
   return (
-    <div className="min-h-dvh flex flex-col bg-[#F6F7F9]">
+    <div className="min-h-dvh flex flex-col bg-[#F8FAFC]">
       <TopBar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        activeView={activeView}
+        onSelectView={setActiveView}
+        monthLabel={monthLabel}
+        onPrevMonth={handlePrevMonth}
+        onNextMonth={handleNextMonth}
+        onJumpToday={handleJumpToday}
         solution={store.solution}
-        onAddTask={() => setEditingTask('new')}
+        onOpenQuickAdd={() => setQuickAddDate(selectedDate)}
         onOpenReminders={() => setRemindersOpen(true)}
-        onExportIcs={handleExportIcs}
-        onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-8">
-        {activeTab === 'today' && (
-          <TodayPanel
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-4 pb-24 md:pb-8">
+        {activeView === 'month' && (
+          <MonthCalendarView
             state={store.state}
             solution={store.solution}
+            viewYear={viewYear}
+            viewMonth={viewMonth}
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
             onStartFocus={(blk) => setActiveFocusBlock(blk)}
-            onToggleLowEnergy={() => {
-              const wasOn = Boolean(store.state.dailyOverrides[store.solution.todayDate]?.lowEnergyMode);
-              store.toggleLowEnergyMode(store.solution.todayDate);
-              store.showToast(
-                wasOn
-                  ? '已恢复今日正常排程强度'
-                  : '已开启今日状态差减负模式，剩余量已平滑顺延'
-              );
+            onOpenAddForDate={(d) => setQuickAddDate(d)}
+            onEditTask={(t) => setEditingTask(t)}
+            onUpdateClass={store.updateClassSlot}
+            onDeleteClass={(id) => {
+              store.deleteClassSlot(id);
+              store.showToast('已删除课程并重算');
             }}
-            onSetLowEnergyCap={(cap) => {
-              store.setLowEnergyCap(store.solution.todayDate, cap);
-              store.showToast(`今日保底已调整为 ${cap} 分钟并重新排程`);
+            onUpdateSubway={store.updateSubwayShift}
+            onDeleteSubway={(id) => {
+              store.deleteSubwayShift(id);
+              store.showToast('已删除 Subway 班次');
             }}
-            onJumpToSchedule={() => setActiveTab('schedule')}
-            onAddTask={() => setEditingTask('new')}
+            onUpdatePersonalEvent={store.updatePersonalEvent}
+            onDeletePersonalEvent={(id) => {
+              store.deletePersonalEvent(id);
+              store.showToast('已删除行程');
+            }}
+            onToggleLowEnergy={(d) => {
+              const wasOn = Boolean(store.state.dailyOverrides[d]?.lowEnergyMode);
+              store.toggleLowEnergyMode(d);
+              store.showToast(wasOn ? '已恢复正常排程强度' : '今日已减负，剩余量已平滑顺延');
+            }}
+            onSetLowEnergyCap={(d, cap) => {
+              store.setLowEnergyCap(d, cap);
+              store.showToast(`今日保底已调为 ${cap} 分钟`);
+            }}
+            onOpenRules={() => setActiveView('rules')}
           />
         )}
 
-        {activeTab === 'week' && (
+        {activeView === 'week' && (
           <WeekTimelineView
             state={store.state}
             solution={store.solution}
@@ -114,74 +139,57 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'schedule' && (
-          <TimetableAndShiftsView
+        {activeView === 'rules' && (
+          <CustomRulesView
             state={store.state}
             todayDate={store.solution.todayDate}
-            onAddSubwayShift={(sh) => {
-              store.addSubwayShift(sh);
-              store.showToast('已添加 Subway 班次，学习时间轴已实时重算');
-            }}
-            onDeleteSubwayShift={(id) => {
-              store.deleteSubwayShift(id);
-              store.showToast('已移除 Subway 班次并重算');
-            }}
-            onAddPersonalEvent={(evt) => {
-              store.addPersonalEvent(evt);
-              store.showToast(`已添加行程「${evt.title}」，学习排程已自动避开`);
-            }}
-            onDeletePersonalEvent={(id) => {
-              store.deletePersonalEvent(id);
-              store.showToast('已删除个人行程并重算');
-            }}
-            onImportGoogleIcsText={store.importGoogleIcsText}
-            onShowToast={store.showToast}
+            onBackToMonth={() => setActiveView('month')}
             onUpdateSettings={store.updateSettings}
-            onAddClass={(cls) => {
-              store.addClassSlot(cls);
-              store.showToast('已添加课程并更新早课保护规则');
+            onAddWeeklyLockout={(r) => {
+              store.addWeeklyLockout(r);
+              store.showToast('已新增自定义固定外出时段');
             }}
+            onUpdateWeeklyLockout={store.updateWeeklyLockout}
+            onDeleteWeeklyLockout={store.deleteWeeklyLockout}
+            onAddClass={store.addClassSlot}
+            onUpdateClass={store.updateClassSlot}
             onDeleteClass={store.deleteClassSlot}
             onClearClasses={store.clearClasses}
-            onAddSubject={(subj) => {
-              store.addSubject(subj);
-              store.showToast(`已新增科目「${subj.name}」`);
-            }}
-            onDeleteSubject={store.deleteSubject}
-          />
-        )}
-
-        {activeTab === 'tasks' && (
-          <TasksAndExamsView
-            state={store.state}
-            solution={store.solution}
-            onAddTask={() => setEditingTask('new')}
-            onEditTask={(t) => setEditingTask(t)}
-            onDeleteTask={(id) => {
-              store.deleteTask(id);
-              store.showToast('已删除任务并重新平衡剩余排程');
-            }}
-            onToggleComplete={store.toggleTaskComplete}
-            onQuickLog={handleQuickLogTask}
+            onAddSubwayShift={store.addSubwayShift}
+            onDeleteSubwayShift={store.deleteSubwayShift}
+            onAddSubject={store.addSubject}
+            onUpdateReminders={store.updateReminders}
+            onImportE3IcsText={store.importNycuE3IcsText}
+            onImportGoogleIcsText={store.importGoogleIcsText}
+            onOpenRemindersModal={() => setRemindersOpen(true)}
+            onExportIcs={handleExportIcs}
+            onClearDemoContent={store.clearDemoContent}
+            onResetToDemo={store.resetToDemo}
+            onImportJson={store.importStateJson}
+            onShowToast={store.showToast}
           />
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Minimal 3-Tab Mobile Bottom Bar (Matching Figma Screen 3!) */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom">
-        <div className="grid grid-cols-4 px-2 pt-1.5 pb-1">
-          {mobileNavItems.map((item) => {
+        <div className="grid grid-cols-3 px-4 pt-2 pb-1.5 gap-2">
+          {[
+            { id: 'month', label: '月历', icon: CalendarDays },
+            { id: 'week', label: '周视图', icon: CalendarRange },
+            { id: 'rules', label: '自定义规则', icon: SlidersHorizontal },
+          ].map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = activeView === item.id;
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center py-1 rounded-xl gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  active ? 'text-blue-600' : 'text-slate-500'
+                onClick={() => setActiveView(item.id as MainView)}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  active ? 'bg-blue-50 text-blue-600' : 'text-slate-500'
                 }`}
               >
-                <Icon className={`w-5 h-5 ${active ? 'stroke-[2.3]' : ''}`} />
+                <Icon className="w-4 h-4" />
                 <span>{item.label}</span>
               </button>
             );
@@ -200,15 +208,46 @@ export default function App() {
         />
       )}
 
-      {editingTask !== null && (
+      {quickAddDate !== null && (
+        <QuickAddModal
+          subjects={store.state.subjects}
+          defaultDate={quickAddDate}
+          defaultHomeworkLeadDays={store.state.settings.defaultHomeworkLeadDays}
+          defaultExamLeadDays={store.state.settings.defaultExamLeadDays}
+          defaultExamMinPrepDays={store.state.settings.defaultExamMinPrepDays}
+          onSaveTask={(t) => {
+            store.upsertTask(t);
+            store.showToast('已新增任务并更新月历准备条');
+          }}
+          onSaveSubway={(s) => {
+            store.addSubwayShift(s);
+            store.showToast('已新增 Subway 班次并重算');
+          }}
+          onSaveEvent={(e) => {
+            store.addPersonalEvent(e);
+            store.showToast(`已新增行程「${e.title}」`);
+          }}
+          onSaveClass={(c) => {
+            store.addClassSlot(c);
+            store.showToast('已新增课程并重算');
+          }}
+          onClose={() => setQuickAddDate(null)}
+        />
+      )}
+
+      {editingTask && (
         <TaskEditorModal
           subjects={store.state.subjects}
           todayDate={store.solution.todayDate}
-          initialTask={editingTask === 'new' ? undefined : editingTask}
+          initialTask={editingTask}
           onClose={() => setEditingTask(null)}
           onSave={(task) => {
             store.upsertTask(task);
-            store.showToast('任务已保存，运筹学引擎已更新最优方案');
+            store.showToast('任务已更新');
+          }}
+          onDelete={(id) => {
+            store.deleteTask(id);
+            store.showToast('已删除任务');
           }}
         />
       )}
@@ -224,18 +263,6 @@ export default function App() {
         />
       )}
 
-      {settingsOpen && (
-        <SettingsModal
-          state={store.state}
-          onUpdateSettings={store.updateSettings}
-          onImportJson={store.importStateJson}
-          onClearDemoContent={store.clearDemoContent}
-          onResetToDemo={store.resetToDemo}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
-      {/* Toast Notification */}
       {store.toast && (
         <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900/95 text-white text-xs sm:text-sm font-medium shadow-lg max-w-[90vw] text-center">
           {store.toast}

@@ -11,27 +11,58 @@ import {
   Subject,
   SubwayShift,
   UserRoutineSettings,
+  WeeklyLockoutRule,
 } from '../types/schedule';
 import { getCurrentStudyClock } from '../utils/date';
+import { parseNycuE3Ics } from '../utils/e3Parser';
 import { parseGoogleCalendarIcs } from '../utils/icsParser';
 
 const STORAGE_KEY = 'study_optimizer_state_v1';
+
+interface LegacyWeekendLockout {
+  enabled: boolean;
+  startDayOfWeek: number;
+  startMin: number;
+  endDayOfWeek: number;
+  endMin: number;
+}
 
 function loadSavedState(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialAppState();
-    const parsed = JSON.parse(raw) as AppState;
+    const parsed = JSON.parse(raw) as AppState & {
+      settings?: UserRoutineSettings & { weekendLockout?: LegacyWeekendLockout };
+    };
     if (!parsed || !parsed.settings || !Array.isArray(parsed.tasks)) {
       return createInitialAppState();
     }
     const defaults = createInitialAppState();
+
+    // Seamlessly migrate v1 weekendLockout into flexible weeklyLockouts[]
+    let weeklyLockouts: WeeklyLockoutRule[] = defaults.settings.weeklyLockouts;
+    if (Array.isArray(parsed.settings.weeklyLockouts)) {
+      weeklyLockouts = parsed.settings.weeklyLockouts;
+    } else if (parsed.settings.weekendLockout) {
+      const legacy = parsed.settings.weekendLockout;
+      weeklyLockouts = [
+        {
+          id: 'rule-weekly-outing',
+          label: '每周外出',
+          enabled: legacy.enabled,
+          startDayOfWeek: legacy.startDayOfWeek as WeeklyLockoutRule['startDayOfWeek'],
+          startMin: legacy.startMin,
+          endDayOfWeek: legacy.endDayOfWeek as WeeklyLockoutRule['endDayOfWeek'],
+          endMin: legacy.endMin,
+        },
+      ];
+    }
+
     return {
       ...defaults,
       ...parsed,
-      personalEvents: Array.isArray(parsed.personalEvents)
-        ? parsed.personalEvents
-        : defaults.personalEvents,
+      version: 2,
+      personalEvents: Array.isArray(parsed.personalEvents) ? parsed.personalEvents : [],
       reminders: {
         ...defaults.reminders,
         ...(parsed.reminders ?? {}),
@@ -39,13 +70,11 @@ function loadSavedState(): AppState {
       settings: {
         ...DEFAULT_ROUTINE_SETTINGS,
         ...parsed.settings,
-        weekendLockout: {
-          ...DEFAULT_ROUTINE_SETTINGS.weekendLockout,
-          ...(parsed.settings.weekendLockout ?? {}),
-        },
+        weeklyLockouts,
         campusShift: {
           ...DEFAULT_ROUTINE_SETTINGS.campusShift,
           ...(parsed.settings.campusShift ?? {}),
+          enabled: parsed.settings.campusShift?.enabled ?? true,
           dateOverrides: parsed.settings.campusShift?.dateOverrides ?? {},
         },
       },
@@ -60,84 +89,99 @@ export function useStudyStore() {
   const [clock, setClock] = useState(() => getCurrentStudyClock());
   const [toast, setToast] = useState<string | null>(null);
 
-  // Keep logical study clock fresh every minute
   useEffect(() => {
-    const timer = setInterval(() => {
-      setClock(getCurrentStudyClock());
-    }, 60000);
+    const timer = setInterval(() => setClock(getCurrentStudyClock()), 60000);
     return () => clearInterval(timer);
   }, []);
 
-  // Persist to localStorage
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // Ignore quota issues
+      // ignore
     }
   }, [state]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
+  const showToast = useCallback((msg: string) => setToast(msg), []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3600);
+    const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Run Operations Research Solver reactively whenever state changes
+  // 42-day horizon covers full current + next month visually in Month Calendar!
   const solution = useMemo(() => {
     return solveStudySchedule(state, {
       todayDate: clock.studyDate,
-      // When evening/night has passed, allow planning remaining evening slots accurately;
-      // if currently early morning before 13:00, solver already starts at 13:00 anyway.
       nowMin: clock.currentMin,
-      horizonDays: 28,
+      horizonDays: 42,
     });
   }, [state, clock.studyDate, clock.currentMin]);
 
-  // Mutations
   const updateSettings = useCallback(
     (updater: (prev: UserRoutineSettings) => UserRoutineSettings) => {
-      setState((prev) => ({
-        ...prev,
-        settings: updater(prev.settings),
-      }));
+      setState((prev) => ({ ...prev, settings: updater(prev.settings) }));
     },
     []
   );
 
-  const toggleLowEnergyMode = useCallback(
-    (date: string, capMin?: number) => {
-      setState((prev) => {
-        const current = prev.dailyOverrides[date];
-        const nextEnabled = !current?.lowEnergyMode;
-        const nextOverrides = {
+  const addWeeklyLockout = useCallback((rule: WeeklyLockoutRule) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        weeklyLockouts: [...prev.settings.weeklyLockouts, rule],
+      },
+    }));
+  }, []);
+
+  const updateWeeklyLockout = useCallback((id: string, patch: Partial<WeeklyLockoutRule>) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        weeklyLockouts: prev.settings.weeklyLockouts.map((r) =>
+          r.id === id ? { ...r, ...patch } : r
+        ),
+      },
+    }));
+  }, []);
+
+  const deleteWeeklyLockout = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        weeklyLockouts: prev.settings.weeklyLockouts.filter((r) => r.id !== id),
+      },
+    }));
+  }, []);
+
+  const toggleLowEnergyMode = useCallback((date: string, capMin?: number) => {
+    setState((prev) => {
+      const current = prev.dailyOverrides[date];
+      const nextEnabled = !current?.lowEnergyMode;
+      return {
+        ...prev,
+        dailyOverrides: {
           ...prev.dailyOverrides,
           [date]: {
             date,
             lowEnergyMode: nextEnabled,
             lowEnergyCapMin: capMin ?? current?.lowEnergyCapMin ?? prev.settings.lowEnergyBaselineMin,
           },
-        };
-        return { ...prev, dailyOverrides: nextOverrides };
-      });
-    },
-    []
-  );
+        },
+      };
+    });
+  }, []);
 
   const setLowEnergyCap = useCallback((date: string, capMin: number) => {
     setState((prev) => ({
       ...prev,
       dailyOverrides: {
         ...prev.dailyOverrides,
-        [date]: {
-          date,
-          lowEnergyMode: true,
-          lowEnergyCapMin: capMin,
-        },
+        [date]: { date, lowEnergyMode: true, lowEnergyCapMin: capMin },
       },
     }));
   }, []);
@@ -145,26 +189,21 @@ export function useStudyStore() {
   const upsertTask = useCallback((task: StudyTask) => {
     setState((prev) => {
       const exists = prev.tasks.some((t) => t.id === task.id);
-      const tasks = exists
-        ? prev.tasks.map((t) => (t.id === task.id ? task : t))
-        : [...prev.tasks, task];
-      return { ...prev, tasks };
+      return {
+        ...prev,
+        tasks: exists ? prev.tasks.map((t) => (t.id === task.id ? task : t)) : [...prev.tasks, task],
+      };
     });
   }, []);
 
   const deleteTask = useCallback((taskId: string) => {
-    setState((prev) => ({
-      ...prev,
-      tasks: prev.tasks.filter((t) => t.id !== taskId),
-    }));
+    setState((prev) => ({ ...prev, tasks: prev.tasks.filter((t) => t.id !== taskId) }));
   }, []);
 
   const toggleTaskComplete = useCallback((taskId: string) => {
     setState((prev) => ({
       ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.id === taskId ? { ...t, completed: !t.completed } : t
-      ),
+      tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t)),
     }));
   }, []);
 
@@ -186,7 +225,6 @@ export function useStudyStore() {
         venue: payload.venue,
         note: payload.note,
       };
-
       setState((prev) => ({
         ...prev,
         logs: [logEntry, ...prev.logs].slice(0, 200),
@@ -208,7 +246,7 @@ export function useStudyStore() {
           };
         }),
       }));
-      showToast(`已打卡 +${logEntry.effectiveMin} 分钟，后续排程已实时重算`);
+      showToast(`已打卡 +${logEntry.effectiveMin} 分钟，月历排程已更新`);
     },
     [clock.studyDate, showToast]
   );
@@ -229,16 +267,20 @@ export function useStudyStore() {
     setState((prev) => ({ ...prev, classes: [...prev.classes, slot] }));
   }, []);
 
-  const deleteClassSlot = useCallback((classId: string) => {
+  const updateClassSlot = useCallback((id: string, patch: Partial<ClassSlot>) => {
     setState((prev) => ({
       ...prev,
-      classes: prev.classes.filter((c) => c.id !== classId),
+      classes: prev.classes.map((c) => (c.id === id ? { ...c, ...patch } : c)),
     }));
+  }, []);
+
+  const deleteClassSlot = useCallback((classId: string) => {
+    setState((prev) => ({ ...prev, classes: prev.classes.filter((c) => c.id !== classId) }));
   }, []);
 
   const clearClasses = useCallback(() => {
     setState((prev) => ({ ...prev, classes: [] }));
-    showToast('已清空示例课表，随时可录入你的正式课表');
+    showToast('已清空课表，随时可自由添加');
   }, [showToast]);
 
   const addSubwayShift = useCallback((shift: SubwayShift) => {
@@ -247,6 +289,15 @@ export function useStudyStore() {
       subwayShifts: [...prev.subwayShifts, shift].sort(
         (a, b) => a.date.localeCompare(b.date) || a.startMin - b.startMin
       ),
+    }));
+  }, []);
+
+  const updateSubwayShift = useCallback((id: string, patch: Partial<SubwayShift>) => {
+    setState((prev) => ({
+      ...prev,
+      subwayShifts: prev.subwayShifts
+        .map((s) => (s.id === id ? { ...s, ...patch } : s))
+        .sort((a, b) => a.date.localeCompare(b.date) || a.startMin - b.startMin),
     }));
   }, []);
 
@@ -266,6 +317,15 @@ export function useStudyStore() {
     }));
   }, []);
 
+  const updatePersonalEvent = useCallback((id: string, patch: Partial<PersonalEvent>) => {
+    setState((prev) => ({
+      ...prev,
+      personalEvents: (prev.personalEvents ?? [])
+        .map((e) => (e.id === id ? { ...e, ...patch } : e))
+        .sort((a, b) => a.date.localeCompare(b.date) || a.startMin - b.startMin),
+    }));
+  }, []);
+
   const deletePersonalEvent = useCallback((eventId: string) => {
     setState((prev) => ({
       ...prev,
@@ -275,9 +335,8 @@ export function useStudyStore() {
 
   const importGoogleIcsText = useCallback(
     (icsText: string, sourceUrl?: string) => {
-      const imported = parseGoogleCalendarIcs(icsText, clock.studyDate, 28);
+      const imported = parseGoogleCalendarIcs(icsText, clock.studyDate, 42);
       setState((prev) => {
-        // Keep manually added events; replace previously synced Google ICS events cleanly
         const manualOnly = (prev.personalEvents ?? []).filter((e) => e.source !== 'google_ics');
         return {
           ...prev,
@@ -291,25 +350,70 @@ export function useStudyStore() {
           },
         };
       });
-      showToast(`已从 Google 日历同步未来 28 天共 ${imported.length} 条行程，学习排程已自动避开`);
+      showToast(`已同步 Google 日历 ${imported.length} 条行程`);
       return imported.length;
+    },
+    [clock.studyDate, showToast]
+  );
+
+  const importNycuE3IcsText = useCallback(
+    (icsText: string, sourceUrl?: string) => {
+      let syncedCount = 0;
+      setState((prev) => {
+        const parsed = parseNycuE3Ics(icsText, clock.studyDate, prev.subjects, {
+          hwLeadDays: prev.settings.defaultHomeworkLeadDays,
+          examLeadDays: prev.settings.defaultExamLeadDays,
+          examMinPrepDays: prev.settings.defaultExamMinPrepDays,
+        });
+        syncedCount = parsed.tasks.length;
+        const existingByUid = new Map(
+          prev.tasks.filter((t) => t.externalUid).map((t) => [t.externalUid!, t])
+        );
+        const mergedTasks = [...prev.tasks];
+        for (const incoming of parsed.tasks) {
+          const prevTask = incoming.externalUid ? existingByUid.get(incoming.externalUid) : undefined;
+          if (prevTask) {
+            // Preserve user progress & completion while updating dueDate/title
+            const idx = mergedTasks.findIndex((t) => t.id === prevTask.id);
+            if (idx !== -1) {
+              mergedTasks[idx] = {
+                ...prevTask,
+                title: incoming.title,
+                dueDate: incoming.dueDate,
+                dueTimeMin: incoming.dueTimeMin,
+              };
+            }
+          } else {
+            mergedTasks.push(incoming);
+          }
+        }
+        return {
+          ...prev,
+          subjects: [...prev.subjects, ...parsed.newSubjects],
+          tasks: mergedTasks,
+          reminders: {
+            ...prev.reminders,
+            e3IcsUrl: sourceUrl !== undefined ? sourceUrl : prev.reminders.e3IcsUrl,
+            lastE3SyncAt: new Date().toISOString(),
+          },
+        };
+      });
+      showToast(`已安全同步 NYCU E3 共 ${syncedCount} 项作业/测验，月历已画出准备条`);
+      return syncedCount;
     },
     [clock.studyDate, showToast]
   );
 
   const updateReminders = useCallback(
     (updater: (prev: EmailReminderConfig) => EmailReminderConfig) => {
-      setState((prev) => ({
-        ...prev,
-        reminders: updater(prev.reminders),
-      }));
+      setState((prev) => ({ ...prev, reminders: updater(prev.reminders) }));
     },
     []
   );
 
   const resetToDemo = useCallback(() => {
     setState(createInitialAppState(clock.studyDate));
-    showToast('已恢复默认示例数据');
+    showToast('已恢复默认演示数据');
   }, [clock.studyDate, showToast]);
 
   const clearDemoContent = useCallback(() => {
@@ -322,18 +426,16 @@ export function useStudyStore() {
       dailyOverrides: {},
       logs: [],
     }));
-    showToast('已清空示例课表、排班、行程与任务，保留你的作息和工读设置');
+    showToast('已清空示例内容，开始记录你的新学期');
   }, [showToast]);
 
   const importStateJson = useCallback(
     (jsonStr: string) => {
       try {
         const parsed = JSON.parse(jsonStr) as AppState;
-        if (!parsed.settings || !Array.isArray(parsed.tasks)) {
-          throw new Error('格式不正确');
-        }
+        if (!parsed.settings || !Array.isArray(parsed.tasks)) throw new Error('格式无效');
         setState(parsed);
-        showToast('备份恢复成功，排程已重新计算');
+        showToast('备份恢复成功');
         return true;
       } catch {
         showToast('导入失败：JSON 格式无效');
@@ -350,6 +452,9 @@ export function useStudyStore() {
     toast,
     showToast,
     updateSettings,
+    addWeeklyLockout,
+    updateWeeklyLockout,
+    deleteWeeklyLockout,
     toggleLowEnergyMode,
     setLowEnergyCap,
     upsertTask,
@@ -359,13 +464,17 @@ export function useStudyStore() {
     addSubject,
     deleteSubject,
     addClassSlot,
+    updateClassSlot,
     deleteClassSlot,
     clearClasses,
     addSubwayShift,
+    updateSubwayShift,
     deleteSubwayShift,
     addPersonalEvent,
+    updatePersonalEvent,
     deletePersonalEvent,
     importGoogleIcsText,
+    importNycuE3IcsText,
     updateReminders,
     resetToDemo,
     clearDemoContent,

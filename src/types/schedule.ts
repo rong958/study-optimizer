@@ -9,26 +9,27 @@ export interface Subject {
   id: string;
   name: string;
   code: string;
-  color: string; // Hex accent color
-  defaultUnit: string; // e.g., '页', '份 PPT', '章', '题'
-  defaultUnitsPerHour: number; // e.g., 15 pages/hour
+  color: string;
+  defaultUnit: string;
+  defaultUnitsPerHour: number;
 }
 
 export interface ClassSlot {
   id: string;
   subjectId: string;
   dayOfWeek: DayOfWeek;
-  startMin: number; // Minutes from 00:00 (e.g., 540 = 09:00)
+  startMin: number;
   endMin: number;
   location?: string;
 }
 
 export interface CampusShiftConfig {
-  daysOfWeek: DayOfWeek[]; // e.g., [1, 3, 5] (Mon, Wed, Fri)
-  startMin: number; // Default 1020 (17:00)
-  endMin: number; // Default 1380 (23:00)
-  readingCapMin: number; // Default 75 (1h 15m effective focused reading)
-  homeworkAbsorbCapMin: number; // Default 90 (1.5h non-hard HW absorbed in full)
+  enabled: boolean;
+  daysOfWeek: DayOfWeek[];
+  startMin: number;
+  endMin: number;
+  readingCapMin: number;
+  homeworkAbsorbCapMin: number;
   dateOverrides: Record<string, { disabled?: boolean; startMin?: number; endMin?: number }>;
 }
 
@@ -44,7 +45,7 @@ export interface PersonalEvent {
   id: string;
   title: string;
   date: string; // YYYY-MM-DD
-  startMin: number; // Minutes from 00:00 (can exceed 1440 for late night)
+  startMin: number;
   endMin: number;
   category: PersonalEventCategory;
   source: 'manual' | 'google_ics';
@@ -52,39 +53,48 @@ export interface PersonalEvent {
   allDay?: boolean;
 }
 
+/** Fully customizable weekly blocked/outing interval (supports same-day or cross-day like Sat 19:30 -> Sun 19:00) */
+export interface WeeklyLockoutRule {
+  id: string;
+  label: string;
+  enabled: boolean;
+  startDayOfWeek: DayOfWeek;
+  startMin: number;
+  endDayOfWeek: DayOfWeek;
+  endMin: number;
+}
+
 export interface EmailReminderConfig {
   recipientEmail: string;
-  dailySendHour: number; // Default 12 (12:30 before 13:00 study start)
+  dailySendHour: number;
+  dailySendMin: number;
   browserNotificationsEnabled: boolean;
-  // Optional EmailJS credentials for direct in-browser real email sending
   emailJsServiceId: string;
   emailJsTemplateId: string;
   emailJsPublicKey: string;
   googleIcsUrl: string;
   lastGoogleSyncAt?: string;
-}
-
-export interface WeekendLockoutConfig {
-  enabled: boolean;
-  startDayOfWeek: DayOfWeek; // Default 6 (Sat)
-  startMin: number; // Default 1170 (19:30)
-  endDayOfWeek: DayOfWeek; // Default 0 (Sun)
-  endMin: number; // Default 1140 (19:00)
+  e3IcsUrl: string;
+  lastE3SyncAt?: string;
 }
 
 export interface UserRoutineSettings {
-  sleepTimeMin: number; // Default 1530 (01:30 next day)
-  latestStudyMin: number; // Default 1500 (01:00 next day)
-  noMorningClassStartMin: number; // Default 780 (13:00)
-  morningClassCutoffMin: number; // Default 720 (12:00) — morning class blocks all pre-class study
-  postClassBreakMin: number; // Default 30
-  postSubwayRecoveryMin: number; // Default 45
-  postEventBufferMin: number; // Default 15 (commute/transition buffer after hangouts/events)
-  comfortableDailyFreeStudyMin: number; // Default 150 (2.5h)
-  hardMaxDailyFreeStudyMin: number; // Default 270 (4.5h)
-  minSessionChunkMin: number; // Default 45
-  lowEnergyBaselineMin: number; // Default 30
-  weekendLockout: WeekendLockoutConfig;
+  sleepTimeMin: number;
+  latestStudyMin: number;
+  noMorningClassStartMin: number;
+  morningClassCutoffMin: number;
+  postClassBreakMin: number;
+  postSubwayRecoveryMin: number;
+  postEventBufferMin: number;
+  comfortableDailyFreeStudyMin: number;
+  hardMaxDailyFreeStudyMin: number;
+  minSessionChunkMin: number;
+  lowEnergyBaselineMin: number;
+  defaultHomeworkLeadDays: number;
+  defaultExamLeadDays: number;
+  defaultExamMinPrepDays: number;
+  /** Fully customizable weekly outing / unavailable time rules (replaces hardcoded Sat/Sun) */
+  weeklyLockouts: WeeklyLockoutRule[];
   campusShift: CampusShiftConfig;
 }
 
@@ -93,25 +103,27 @@ export interface StudyTask {
   title: string;
   type: TaskType;
   subjectId: string;
-  coupledSubjectIds: string[]; // Additional subjects for combined exam (1.5x–2.0x)
-  examMultiplier: number; // 1.0 normal, 1.5–2.0 when multiple subjects share exam
-  baseEffectiveMin: number; // Effective minutes before multiplier
-  completedEffectiveMin: number; // Completed effective minutes
-  dueDate: string; // YYYY-MM-DD
-  dueTimeMin: number; // Default 1439 for HW, or exam start time like 540 (09:00)
-  leadDays: number; // Default 7 for HW, 14 for exam
-  minPrepDays: number; // Default 1 for HW, 3 for exam (2–5)
+  coupledSubjectIds: string[];
+  examMultiplier: number;
+  baseEffectiveMin: number;
+  completedEffectiveMin: number;
+  dueDate: string;
+  dueTimeMin: number;
+  leadDays: number;
+  minPrepDays: number;
   difficulty: TaskDifficulty;
-  allowCampusWork: boolean; // Can be placed inside Campus Work-Study shift
-  unitLabel: string; // e.g. '页', '份 PPT', '题'
-  totalUnits: number; // 0 if pure time tracking
+  allowCampusWork: boolean;
+  unitLabel: string;
+  totalUnits: number;
   completedUnits: number;
   notes?: string;
   completed?: boolean;
+  source?: 'manual' | 'nycu_e3';
+  externalUid?: string;
 }
 
 export interface DailyOverride {
-  date: string; // YYYY-MM-DD
+  date: string;
   lowEnergyMode: boolean;
   lowEnergyCapMin?: number;
 }
@@ -146,8 +158,8 @@ export interface TimeInterval {
 export interface ScheduledBlock {
   id: string;
   taskId: string;
-  date: string; // Study-day date YYYY-MM-DD
-  startMin: number; // Can be >= 1440 for 00:00–01:00
+  date: string;
+  startMin: number;
   endMin: number;
   venue: BlockVenue;
   effectiveMin: number;
@@ -168,6 +180,7 @@ export interface DaySummary {
   campusAbsorbedHomeworkId?: string;
   subwayShifts: SubwayShift[];
   personalEvents: PersonalEvent[];
+  weeklyLockoutsActive: Array<{ id: string; label: string; startMin: number; endMin: number }>;
   classes: ClassSlot[];
   isWeekendLockedPartial: boolean;
   lowEnergyMode: boolean;
@@ -190,10 +203,9 @@ export interface TaskScheduleSummary {
   campusAbsorbed: boolean;
   sameDayCollisionWith: string[];
   windowStartDate: string;
-  // Exact time-budget metrics for deadline awareness & Email reminders
-  windowAvailableFreeMin: number; // Total free study minutes remaining before due date
-  windowAvailableCampusMin: number; // Total eligible campus work study minutes before due date
-  slackMin: number; // Spare usable budget before deadline (can be negative if overbooked!)
+  windowAvailableFreeMin: number;
+  windowAvailableCampusMin: number;
+  slackMin: number;
 }
 
 export interface DiagnosticAlert {
