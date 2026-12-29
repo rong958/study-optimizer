@@ -164,10 +164,12 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
     const hasMorningClass = dayClasses.some((c) => c.startMin < settings.morningClassCutoffMin);
     const blocked: TimeInterval[] = [];
 
-    // 1. Morning / Wake-up rule:
-    // - If there is a morning class, no study before that class ends + break.
-    // - If no morning class, study cannot start before noMorningClassStartMin (default 13:00).
-    let earliestAllowedMin = settings.noMorningClassStartMin;
+    // 1. Morning / Wake-up rule + Dynamic Willingness Windows (morning/afternoon/evening/lateNight):
+    const sw = settings.studyWindows ?? { morning: 0, afternoon: 1, evening: 1, lateNight: 0.7 };
+
+    // If user dynamically enabled morning study (>0) and has no morning class, allow starting at 08:00;
+    // otherwise respect morning-class lockout or noMorningClassStartMin.
+    let earliestAllowedMin = sw.morning > 0 ? Math.min(480, settings.noMorningClassStartMin) : settings.noMorningClassStartMin;
     if (hasMorningClass) {
       const firstMorningClass = dayClasses.find((c) => c.startMin < settings.morningClassCutoffMin)!;
       earliestAllowedMin = Math.min(
@@ -180,13 +182,27 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
         kind: 'sleep_rule',
         label: '早课前不排看书',
       });
-    } else {
+    } else if (earliestAllowedMin > 0) {
       blocked.push({
         startMin: 0,
-        endMin: settings.noMorningClassStartMin,
+        endMin: earliestAllowedMin,
         kind: 'sleep_rule',
-        label: '午休/作息保护',
+        label: '作息保护',
       });
+    }
+
+    // Apply dynamic 0% ("不学") willingness blocks directly as hard blocks!
+    if (sw.morning <= 0) {
+      blocked.push({ startMin: 0, endMin: 720, kind: 'sleep_rule', label: '早上不看书' });
+    }
+    if (sw.afternoon <= 0) {
+      blocked.push({ startMin: 720, endMin: 1080, kind: 'sleep_rule', label: '下午不安排学习' });
+    }
+    if (sw.evening <= 0) {
+      blocked.push({ startMin: 1080, endMin: 1380, kind: 'sleep_rule', label: '晚间不安排学习' });
+    }
+    if (sw.lateNight <= 0) {
+      blocked.push({ startMin: 1380, endMin: settings.latestStudyMin, kind: 'sleep_rule', label: '深夜不安排学习' });
     }
 
     // Today's elapsed clock cutoff (for rolling real-time replanning)
@@ -379,7 +395,28 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       }))
       .filter((iv) => iv.endMin - iv.startMin >= minChunk);
 
-    const initialFreeMin = freeIntervals.reduce((acc, iv) => acc + (iv.endMin - iv.startMin), 0);
+    // Compute weighted net willing free minutes across time-of-day bands + subtract user's custom meal/break deduction
+    const rawFreeTotal = freeIntervals.reduce((acc, iv) => acc + (iv.endMin - iv.startMin), 0);
+    const computeWeightedIntervalMin = (startMin: number, endMin: number): number => {
+      const bands: Array<[number, number, number]> = [
+        [0, 720, sw.morning],
+        [720, 1080, sw.afternoon],
+        [1080, 1380, sw.evening],
+        [1380, 1800, sw.lateNight],
+      ];
+      let weighted = 0;
+      for (const [bStart, bEnd, coeff] of bands) {
+        const overlap = Math.max(0, Math.min(endMin, bEnd) - Math.max(startMin, bStart));
+        weighted += overlap * Math.max(0, coeff);
+      }
+      return weighted;
+    };
+    const weightedFreeRaw = Math.round(
+      freeIntervals.reduce((acc, iv) => acc + computeWeightedIntervalMin(iv.startMin, iv.endMin), 0)
+    );
+    const mealDeduct = Math.max(0, settings.dailyMealAndBreakMin ?? 0);
+    // Deduct custom meal/errand buffer proportionally only when day actually has free time
+    const initialFreeMin = rawFreeTotal > 0 ? Math.max(0, snapDown(weightedFreeRaw - mealDeduct)) : 0;
 
     // Check Low-Energy Mode override ("状态不好一键减负")
     const override = dailyOverrides[date];
@@ -1070,7 +1107,41 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
           0
         )
       : 0;
-    const slackMin = windowAvailableFreeMin + windowAvailableCampusMin - remInitial;
+
+    // Non-double-counted competing workload: sum remaining work of OTHER active tasks
+    // whose due date falls on or before this task's due date (competing for the same window!)
+    const competingTasksMin = activeTasks
+      .filter((other) => other.id !== task.id && other.dueDate <= task.dueDate)
+      .reduce((sum, other) => sum + getTaskRemainingMin(other), 0);
+
+    // True Net Slack = usable budget before dueDate - this task's remaining work - competing earlier/parallel work
+    const slackMin = windowAvailableFreeMin + windowAvailableCampusMin - remInitial - competingTasksMin;
+
+    // Backward CPM Sweep: find the Latest Start Date ("最晚必须动手日")
+    // Walk backwards from dueDate accumulating each day's net capacity until covering (remInitial + competing share)
+    const neededBackward = remInitial + Math.round(competingTasksMin * 0.65);
+    let accumCap = 0;
+    let latestStartDate = todayDate;
+    const revWinDays = [...winDaysForBudget].sort((a, b) => b.date.localeCompare(a.date));
+    for (const d of revWinDays) {
+      const dayCap =
+        Math.min(d.initialFreeMin, d.effectiveDailyCapMin) +
+        (task.allowCampusWork && d.hasCampusShift ? settings.campusShift.readingCapMin : 0);
+      accumCap += dayCap;
+      latestStartDate = d.date;
+      if (accumCap >= neededBackward) break;
+    }
+    if (accumCap < neededBackward) {
+      latestStartDate = todayDate; // Already must start today!
+    }
+
+    const daysUntilLatestStart = diffDays(todayDate, latestStartDate);
+    const riskLevel: TaskScheduleSummary['riskLevel'] =
+      deficit >= SLOT_STEP || slackMin < 0 || daysUntilLatestStart <= 0
+        ? 'danger'
+        : slackMin < 180 || daysUntilLatestStart <= 1
+          ? 'warn'
+          : 'safe';
 
     taskSummaries[task.id] = {
       taskId: task.id,
@@ -1085,7 +1156,10 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       windowStartDate: windowStartByTask.get(task.id) ?? todayDate,
       windowAvailableFreeMin,
       windowAvailableCampusMin,
+      competingTasksMin,
       slackMin,
+      latestStartDate,
+      riskLevel,
     };
 
     // Alert 1: Hard Infeasibility (缺口预警)
@@ -1202,6 +1276,13 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
 
   const solveTimeMs = Math.round((performance.now() - t0) * 100) / 100;
 
+  const next7DaysNetFreeMin = days
+    .slice(0, 7)
+    .reduce((sum, d) => sum + Math.min(d.initialFreeMin, d.hardDailyCapMin), 0);
+  const next7DaysCampusMin = days
+    .slice(0, 7)
+    .reduce((sum, d) => sum + (d.hasCampusShift ? settings.campusShift.readingCapMin : 0), 0);
+
   return {
     status,
     generatedAt: new Date().toISOString(),
@@ -1218,6 +1299,8 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       averageDailyFreeMin: activeFreeDaysCount > 0 ? Math.round(totalScheduledFreeMin / activeFreeDaysCount) : 0,
       campusAbsorbedHomeworkCount: campusAbsorbedTasks.size,
       campusEffectiveMinUsed,
+      next7DaysNetFreeMin,
+      next7DaysCampusMin,
       solveTimeMs,
     },
   };

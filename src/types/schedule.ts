@@ -12,6 +12,8 @@ export interface Subject {
   color: string;
   defaultUnit: string;
   defaultUnitsPerHour: number;
+  /** Subject difficulty multiplier: 0.7 (easy/GE), 1.0 (normal), 1.4 (hard core) */
+  difficultyMultiplier?: number;
 }
 
 export interface ClassSlot {
@@ -78,6 +80,14 @@ export interface EmailReminderConfig {
   lastE3SyncAt?: string;
 }
 
+/** Dynamic time-of-day willingness efficiency (0 = won't study, 0.6 = light, 1.0 = prime focus) */
+export interface StudyWillingnessWindows {
+  morning: number; // 08:00–12:00 (default 0)
+  afternoon: number; // 12:00–18:00 (default 1.0)
+  evening: number; // 18:00–23:00 (default 1.0)
+  lateNight: number; // 23:00–01:00+ (default 0.7)
+}
+
 export interface UserRoutineSettings {
   sleepTimeMin: number;
   latestStudyMin: number;
@@ -86,6 +96,10 @@ export interface UserRoutineSettings {
   postClassBreakMin: number;
   postSubwayRecoveryMin: number;
   postEventBufferMin: number;
+  /** User-customizable daily meal/errand buffer deducted from free time (default 0, user chooses!) */
+  dailyMealAndBreakMin: number;
+  /** Dynamic willingness weights per part of day */
+  studyWindows: StudyWillingnessWindows;
   comfortableDailyFreeStudyMin: number;
   hardMaxDailyFreeStudyMin: number;
   minSessionChunkMin: number;
@@ -205,7 +219,14 @@ export interface TaskScheduleSummary {
   windowStartDate: string;
   windowAvailableFreeMin: number;
   windowAvailableCampusMin: number;
+  /** Competing work from other tasks due on or before this task's deadline (prevents double counting!) */
+  competingTasksMin: number;
+  /** True Net Slack = (availableFree + availableCampus) - remainingWork - competingTasks */
   slackMin: number;
+  /** Backward-CPM Latest Start Date ("最晚必须动手日") YYYY-MM-DD */
+  latestStartDate: string;
+  /** Risk traffic light based on Net Slack & Latest Start Date */
+  riskLevel: 'safe' | 'warn' | 'danger';
 }
 
 export interface DiagnosticAlert {
@@ -242,6 +263,10 @@ export interface ScheduleSolution {
     averageDailyFreeMin: number;
     campusAbsorbedHomeworkCount: number;
     campusEffectiveMinUsed: number;
+    /** Next 7 days real net usable free study minutes (after classes, shifts, meals & willingness) */
+    next7DaysNetFreeMin: number;
+    /** Next 7 days usable campus study minutes */
+    next7DaysCampusMin: number;
     solveTimeMs: number;
   };
 }

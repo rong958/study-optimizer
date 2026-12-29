@@ -17,6 +17,8 @@ import {
   ClassSlot,
   DayOfWeek,
   EmailReminderConfig,
+  ScheduleSolution,
+  StudyWillingnessWindows,
   Subject,
   SubwayShift,
   UserRoutineSettings,
@@ -34,6 +36,7 @@ import {
 
 interface CustomRulesViewProps {
   state: AppState;
+  solution: ScheduleSolution;
   todayDate: string;
   onBackToMonth: () => void;
   onUpdateSettings: (updater: (prev: UserRoutineSettings) => UserRoutineSettings) => void;
@@ -47,6 +50,7 @@ interface CustomRulesViewProps {
   onAddSubwayShift: (sh: SubwayShift) => void;
   onDeleteSubwayShift: (id: string) => void;
   onAddSubject: (subj: Subject) => void;
+  onUpdateSubject: (id: string, patch: Partial<Subject>) => void;
   onUpdateReminders: (updater: (prev: EmailReminderConfig) => EmailReminderConfig) => void;
   onImportE3IcsText: (icsText: string, sourceUrl?: string) => number;
   onImportGoogleIcsText: (icsText: string, sourceUrl?: string) => number;
@@ -76,6 +80,7 @@ const SUBWAY_PRESETS = [
 
 export function CustomRulesView({
   state,
+  solution,
   todayDate,
   onBackToMonth,
   onUpdateSettings,
@@ -89,6 +94,7 @@ export function CustomRulesView({
   onAddSubwayShift,
   onDeleteSubwayShift,
   onAddSubject,
+  onUpdateSubject,
   onUpdateReminders,
   onImportE3IcsText,
   onImportGoogleIcsText,
@@ -322,35 +328,74 @@ export function CustomRulesView({
               </div>
             )}
 
-            {/* Quick Add Subject inline */}
-            <div className="flex gap-2 pt-1">
-              <input
-                type="text"
-                placeholder="新增科目名称（如：微积分 / 演算法）"
-                value={newSubjectName}
-                onChange={(e) => setNewSubjectName(e.target.value)}
-                className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newSubjectName.trim()) return;
-                  const colors = ['#2563EB', '#0D9488', '#7C3AED', '#D97706', '#E11D48', '#059669'];
-                  onAddSubject({
-                    id: `subj-${Date.now()}`,
-                    name: newSubjectName.trim(),
-                    code: newSubjectName.trim().slice(0, 4).toUpperCase(),
-                    color: colors[state.subjects.length % colors.length],
-                    defaultUnit: '页',
-                    defaultUnitsPerHour: 15,
-                  });
-                  setNewSubjectName('');
-                  onShowToast('已新增科目');
-                }}
-                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-              >
-                + 加科目
-              </button>
+            {/* Subject Difficulty Multipliers + Quick Add Subject */}
+            <div className="border-t border-slate-100 pt-3 space-y-2">
+              <div className="text-xs font-semibold text-slate-600">
+                科目难度倍率（自动估算作业耗时用）
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {state.subjects.map((s) => {
+                  const mult = s.difficultyMultiplier ?? 1.0;
+                  const nextMult = mult < 0.9 ? 1.0 : mult < 1.2 ? 1.4 : 0.7;
+                  const label = mult < 0.9 ? '轻松 0.7×' : mult > 1.2 ? '硬核 1.4×' : '常规 1.0×';
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => onUpdateSubject(s.id, { difficultyMultiplier: nextMult })}
+                      title="点此切换该科目难度倍率"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs cursor-pointer"
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: s.color }}
+                      />
+                      <span className="font-semibold text-slate-800">{s.name}</span>
+                      <span
+                        className={`text-[11px] font-bold tabular-nums ${
+                          mult > 1.2
+                            ? 'text-rose-600'
+                            : mult < 0.9
+                              ? 'text-emerald-600'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex gap-2 pt-1">
+                <input
+                  type="text"
+                  placeholder="新增科目名称（如：微积分 / 演算法）"
+                  value={newSubjectName}
+                  onChange={(e) => setNewSubjectName(e.target.value)}
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newSubjectName.trim()) return;
+                    const colors = ['#2563EB', '#0D9488', '#7C3AED', '#D97706', '#E11D48', '#059669'];
+                    onAddSubject({
+                      id: `subj-${Date.now()}`,
+                      name: newSubjectName.trim(),
+                      code: newSubjectName.trim().slice(0, 4).toUpperCase(),
+                      color: colors[state.subjects.length % colors.length],
+                      defaultUnit: '页',
+                      defaultUnitsPerHour: 15,
+                      difficultyMultiplier: 1.0,
+                    });
+                    setNewSubjectName('');
+                    onShowToast('已新增科目');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  + 加科目
+                </button>
+              </div>
             </div>
           </section>
 
@@ -600,8 +645,111 @@ export function CustomRulesView({
           </section>
         </div>
 
-        {/* RIGHT COLUMN: Minimal Settings + NYCU E3 Sync + Tucked-Away Google Calendar */}
+        {/* RIGHT COLUMN: Dynamic Willingness Budget + Minimal Settings + NYCU E3 Sync */}
         <div className="space-y-5">
+          {/* Card 2.5: Dynamic Study Willingness & Meal/Break Deduction (Live Weekly Net Budget!) */}
+          <section className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  ⏱️ 一周净可用学习时间（动态调整）
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  上课与上班一律扣掉，随时点选你愿意看书的时段与吃饭扣除
+                </p>
+              </div>
+            </div>
+
+            {/* Live Computed 7-Day Net Budget Banner */}
+            <div className="rounded-xl bg-blue-50/80 border border-blue-200/70 px-4 py-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-blue-900">未来 7 天真实净可用</span>
+              <span className="text-base font-bold text-blue-700 tabular-nums">
+                {formatDurationZh(solution.metrics.next7DaysNetFreeMin)} 自由
+                {solution.metrics.next7DaysCampusMin > 0 && (
+                  <span className="text-xs font-semibold text-amber-700 ml-1.5">
+                    + {formatDurationZh(solution.metrics.next7DaysCampusMin)} 工读
+                  </span>
+                )}
+              </span>
+            </div>
+
+            {/* 4 Dynamic Time-of-Day Willingness Rows */}
+            <div className="space-y-2 text-xs">
+              {(
+                [
+                  { key: 'morning', label: '早上 (08:00–12:00)' },
+                  { key: 'afternoon', label: '下午 (12:00–18:00)' },
+                  { key: 'evening', label: '晚间 (18:00–23:00)' },
+                  { key: 'lateNight', label: '深夜 (23:00–01:00)' },
+                ] as Array<{ key: keyof StudyWillingnessWindows; label: string }>
+              ).map(({ key, label }) => {
+                const cur = settings.studyWindows?.[key] ?? (key === 'morning' ? 0 : 1);
+                return (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-2 py-1"
+                  >
+                    <span className="font-semibold text-slate-700">{label}</span>
+                    <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+                      {[
+                        { val: 0, text: '不学' },
+                        { val: 0.6, text: '轻度' },
+                        { val: 1, text: '主力' },
+                      ].map((opt) => {
+                        const active = Math.abs(cur - opt.val) < 0.15;
+                        return (
+                          <button
+                            key={opt.text}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings((p) => ({
+                                ...p,
+                                studyWindows: { ...p.studyWindows, [key]: opt.val },
+                              }))
+                            }
+                            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? opt.val === 0
+                                  ? 'bg-white text-slate-600 shadow-2xs'
+                                  : 'bg-blue-600 text-white shadow-2xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            {opt.text}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* User-Customizable Daily Meal / Errand Deduction (NO hardcoded meal clock!) */}
+              <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
+                <div>
+                  <div className="font-semibold text-slate-800">每天自订吃饭 / 杂事扣除</div>
+                  <div className="text-[11px] text-slate-500">从每日可用自由时间直接扣除</div>
+                </div>
+                <select
+                  value={settings.dailyMealAndBreakMin ?? 0}
+                  onChange={(e) =>
+                    onUpdateSettings((p) => ({
+                      ...p,
+                      dailyMealAndBreakMin: Number(e.target.value),
+                    }))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 tabular-nums"
+                >
+                  {[0, 30, 60, 90, 120].map((m) => (
+                    <option key={m} value={m}>
+                      {m === 0 ? '不扣除 (0分)' : `扣 ${m} 分钟`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </section>
+
           {/* Card 3: Routine & Gmail Switchable Reminder Settings */}
           <section className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
             <h2 className="text-base font-bold text-slate-900">⚙️ 作息与提醒设置（自由调节）</h2>

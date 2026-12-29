@@ -142,6 +142,7 @@ export default function App() {
         {activeView === 'rules' && (
           <CustomRulesView
             state={store.state}
+            solution={store.solution}
             todayDate={store.solution.todayDate}
             onBackToMonth={() => setActiveView('month')}
             onUpdateSettings={store.updateSettings}
@@ -158,6 +159,7 @@ export default function App() {
             onAddSubwayShift={store.addSubwayShift}
             onDeleteSubwayShift={store.deleteSubwayShift}
             onAddSubject={store.addSubject}
+            onUpdateSubject={store.updateSubject}
             onUpdateReminders={store.updateReminders}
             onImportE3IcsText={store.importNycuE3IcsText}
             onImportGoogleIcsText={store.importGoogleIcsText}

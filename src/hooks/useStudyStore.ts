@@ -70,6 +70,12 @@ function loadSavedState(): AppState {
       settings: {
         ...DEFAULT_ROUTINE_SETTINGS,
         ...parsed.settings,
+        studyWindows: {
+          ...DEFAULT_ROUTINE_SETTINGS.studyWindows,
+          ...(parsed.settings.studyWindows ?? {}),
+        },
+        dailyMealAndBreakMin:
+          parsed.settings.dailyMealAndBreakMin ?? DEFAULT_ROUTINE_SETTINGS.dailyMealAndBreakMin,
         weeklyLockouts,
         campusShift: {
           ...DEFAULT_ROUTINE_SETTINGS.campusShift,
@@ -253,6 +259,13 @@ export function useStudyStore() {
 
   const addSubject = useCallback((subject: Subject) => {
     setState((prev) => ({ ...prev, subjects: [...prev.subjects, subject] }));
+  }, []);
+
+  const updateSubject = useCallback((id: string, patch: Partial<Subject>) => {
+    setState((prev) => ({
+      ...prev,
+      subjects: prev.subjects.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
   }, []);
 
   const deleteSubject = useCallback((subjectId: string) => {
@@ -480,6 +493,7 @@ export function useStudyStore() {
     toggleTaskComplete,
     logStudyProgress,
     addSubject,
+    updateSubject,
     deleteSubject,
     addClassSlot,
     updateClassSlot,

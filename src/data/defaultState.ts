@@ -9,6 +9,13 @@ export const DEFAULT_ROUTINE_SETTINGS: UserRoutineSettings = {
   postClassBreakMin: 30,
   postSubwayRecoveryMin: 45,
   postEventBufferMin: 15,
+  dailyMealAndBreakMin: 0, // User customizes freely in Rules (no forced hardcoded meal times!)
+  studyWindows: {
+    morning: 0, // 08:00–12:00 (user confirmed doesn't study in morning, dynamically adjustable!)
+    afternoon: 1, // 12:00–18:00
+    evening: 1, // 18:00–23:00
+    lateNight: 0.7, // 23:00–01:00+
+  },
   comfortableDailyFreeStudyMin: 150, // 2.5h
   hardMaxDailyFreeStudyMin: 270, // 4.5h
   minSessionChunkMin: 45,
@@ -53,6 +60,7 @@ export function createInitialAppState(baseTodayDate?: string): AppState {
         color: '#2563EB',
         defaultUnit: '页',
         defaultUnitsPerHour: 15,
+        difficultyMultiplier: 1.4,
       },
       {
         id: 'subj-stat',
@@ -61,6 +69,7 @@ export function createInitialAppState(baseTodayDate?: string): AppState {
         color: '#0D9488',
         defaultUnit: '份讲义',
         defaultUnitsPerHour: 1,
+        difficultyMultiplier: 1.4,
       },
       {
         id: 'subj-econ',
@@ -69,6 +78,7 @@ export function createInitialAppState(baseTodayDate?: string): AppState {
         color: '#7C3AED',
         defaultUnit: '页',
         defaultUnitsPerHour: 20,
+        difficultyMultiplier: 1.0,
       },
       {
         id: 'subj-acct',
@@ -77,6 +87,7 @@ export function createInitialAppState(baseTodayDate?: string): AppState {
         color: '#D97706',
         defaultUnit: '题',
         defaultUnitsPerHour: 10,
+        difficultyMultiplier: 1.0,
       },
     ],
     classes: [

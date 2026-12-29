@@ -935,7 +935,12 @@ export function MonthCalendarView({
 
           {/* Clean Graphic Upcoming Deadlines Progress List */}
           <div className="border-t border-slate-100 pt-4 space-y-3.5">
-            <h3 className="text-sm font-bold text-slate-900">近期作业与考试一览</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">近期作业与考试一览</h3>
+              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md tabular-nums">
+                7天净可用 {formatDurationZh(solution.metrics.next7DaysNetFreeMin)}
+              </span>
+            </div>
             {upcomingTasks.length === 0 ? (
               <p className="text-xs text-slate-400">暂无待完成任务，点右上角「+ 新增」添加。</p>
             ) : (
@@ -951,6 +956,26 @@ export function MonthCalendarView({
                   const isExam = t.type === 'exam';
                   const barColor = isExam ? '#E11D48' : '#2563EB';
                   const trackColor = isExam ? '#FFE4E6' : '#DBEAFE';
+
+                  // Clean traffic-light Net Slack & Latest Start Date readout
+                  const latestLabel = sum
+                    ? sum.latestStartDate <= today
+                      ? '今天必须动手'
+                      : diffDays(today, sum.latestStartDate) === 1
+                        ? '最晚明天动手'
+                        : `最晚 ${sum.latestStartDate.slice(5).replace('-', '/')} 动手`
+                    : '';
+                  const riskDot =
+                    sum?.riskLevel === 'danger'
+                      ? '🔴'
+                      : sum?.riskLevel === 'warn'
+                        ? '🟠'
+                        : '🟢';
+                  const slackText = sum
+                    ? sum.slackMin < 0
+                      ? `净可用缺 ${formatDurationZh(-sum.slackMin)}`
+                      : `余裕 +${formatDurationZh(sum.slackMin)}`
+                    : '';
 
                   return (
                     <button
@@ -983,12 +1008,21 @@ export function MonthCalendarView({
                           }}
                         />
                       </div>
-                      <div className="text-xs text-slate-500 tabular-nums">
-                        {sum && sum.deficitMin >= 15
-                          ? `⚠️ 缺口 ${formatDurationZh(sum.deficitMin)} · 需微调排班`
-                          : sum?.campusAbsorbed
-                            ? `已排入校内工读顺手做完 · 还差 ${formatDurationZh(sum.remainingEffectiveMin)}`
-                            : `还差 ${formatDurationZh(sum?.remainingEffectiveMin ?? 0)} · 截止前剩 ${formatDurationZh(sum?.windowAvailableFreeMin ?? 0)} 可用`}
+                      <div className="text-xs text-slate-600 tabular-nums flex items-center justify-between gap-2">
+                        <span>
+                          {riskDot} {latestLabel}
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            sum?.riskLevel === 'danger'
+                              ? 'text-red-600'
+                              : sum?.riskLevel === 'warn'
+                                ? 'text-amber-600'
+                                : 'text-emerald-700'
+                          }`}
+                        >
+                          {sum?.campusAbsorbed ? '工读可做完' : slackText}
+                        </span>
                       </div>
                     </button>
                   );

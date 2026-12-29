@@ -327,9 +327,40 @@ export function QuickAddModal({
 
               <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3.5 space-y-2.5">
                 <div className="flex justify-between text-xs font-semibold">
-                  <span className="text-slate-700">预估时间 & 进度（选填）</span>
-                  <span className="text-blue-700 tabular-nums">总需 {formatDurationZh(totalMin)}</span>
+                  <span className="text-slate-700">快速估时（按科目难度自动算）</span>
+                  <span className="text-blue-700 tabular-nums">
+                    预估 {formatDurationZh(totalMin)}
+                  </span>
                 </div>
+
+                {/* S / M / L Difficulty-Scaled Quick Workload Buttons */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { code: 'S', label: 'S 轻量', base: 1, diff: 'easy' as TaskDifficulty },
+                    { code: 'M', label: 'M 常规', base: 2.5, diff: 'medium' as TaskDifficulty },
+                    { code: 'L', label: 'L 硬核', base: 5, diff: 'hard' as TaskDifficulty },
+                  ].map((tier) => {
+                    const subjMult = currentSubject?.difficultyMultiplier ?? 1.0;
+                    const estHrs = Math.round(tier.base * subjMult * 1.2 * 4) / 4;
+                    return (
+                      <button
+                        key={tier.code}
+                        type="button"
+                        onClick={() => {
+                          setBaseHours(estHrs);
+                          setDifficulty(tier.diff);
+                          if (taskType === 'homework' && tier.diff === 'hard') {
+                            setAllowCampusWork(false);
+                          }
+                        }}
+                        className="py-1.5 px-2 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-xs font-semibold text-slate-700 cursor-pointer tabular-nums"
+                      >
+                        {tier.label} · {estHrs}h
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div className="grid grid-cols-3 gap-2">
                   <label className="block">
                     <span className="text-[11px] text-slate-500">小时</span>

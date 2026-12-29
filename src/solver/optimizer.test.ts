@@ -275,4 +275,22 @@ describe('Operations Research Study Schedule Optimizer', () => {
     expect(parsed.tasks[2].completed).toBe(false);
     expect(parsed.newSubjects.some((s) => s.name === '课号 517509')).toBe(true);
   });
+
+  it('dynamically adjusts 7-day net usable budget by willingness windows & custom meal deduction and computes non-double-counted Net Slack & Latest Start Date', () => {
+    const state = createInitialAppState(BASE_DATE);
+    const solFull = solveStudySchedule(state, { todayDate: BASE_DATE, nowMin: 780 });
+
+    // User dynamically turns OFF afternoon study and sets 60-min daily meal/break deduction
+    const tightState = createInitialAppState(BASE_DATE);
+    tightState.settings.studyWindows.afternoon = 0;
+    tightState.settings.dailyMealAndBreakMin = 60;
+    const solTight = solveStudySchedule(tightState, { todayDate: BASE_DATE, nowMin: 780 });
+
+    expect(solTight.metrics.next7DaysNetFreeMin).toBeLessThan(solFull.metrics.next7DaysNetFreeMin);
+
+    const hw2 = solTight.taskSummaries['task-hw-2'];
+    expect(hw2.competingTasksMin).toBeGreaterThan(0); // Accounts for earlier hw-1 without double-counting!
+    expect(hw2.latestStartDate).toBeTruthy();
+    expect(['safe', 'warn', 'danger']).toContain(hw2.riskLevel);
+  });
 });
