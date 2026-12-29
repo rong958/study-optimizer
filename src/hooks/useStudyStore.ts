@@ -63,6 +63,7 @@ function loadSavedState(): AppState {
       ...parsed,
       version: 2,
       personalEvents: Array.isArray(parsed.personalEvents) ? parsed.personalEvents : [],
+      skippedTaskDates: parsed.skippedTaskDates ?? {},
       reminders: {
         ...defaults.reminders,
         ...(parsed.reminders ?? {}),
@@ -211,6 +212,78 @@ export function useStudyStore() {
       ...prev,
       tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t)),
     }));
+  }, []);
+
+  /** One-tap human-friendly progress update: 1/4, 1/3, 1/2, 80% ("剩一些"), 100% ("做完") */
+  const setTaskProgressFraction = useCallback(
+    (taskId: string, fraction: number, dateStr: string) => {
+      const clamped = Math.max(0, Math.min(1, fraction));
+      setState((prev) => {
+        const nextSkipped = { ...(prev.skippedTaskDates ?? {}) };
+        // If user actually made progress on dateStr, unskip dateStr if previously skipped
+        if (clamped > 0 && nextSkipped[taskId]) {
+          nextSkipped[taskId] = nextSkipped[taskId].filter((d) => d !== dateStr);
+        }
+        return {
+          ...prev,
+          skippedTaskDates: nextSkipped,
+          tasks: prev.tasks.map((t) => {
+            if (t.id !== taskId) return t;
+            const totalReq = Math.round(
+              t.baseEffectiveMin * (t.type === 'exam' ? Math.max(1, t.examMultiplier) : 1)
+            );
+            const nextMin = Math.round(totalReq * clamped);
+            const nextUnits = t.totalUnits > 0 ? Math.round(t.totalUnits * clamped) : t.completedUnits;
+            return {
+              ...t,
+              completedEffectiveMin: nextMin,
+              completedUnits: nextUnits,
+              completed: clamped >= 1,
+            };
+          }),
+        };
+      });
+      const label =
+        clamped >= 1
+          ? '全部做完 🎉'
+          : clamped >= 0.78
+            ? '剩一些 (80%)'
+            : clamped >= 0.48
+              ? '完成一半 (50%)'
+              : clamped >= 0.3
+                ? '完成三分之一 (33%)'
+                : '重置为未开始';
+      showToast(`进度已更新为「${label}」，后续排程已重算`);
+    },
+    [showToast]
+  );
+
+  /** Mark "今天没做 / 往后拖" on a specific date -> solver defers this task past dateStr */
+  const deferTaskOnDate = useCallback((taskId: string, dateStr: string) => {
+    setState((prev) => {
+      const existing = prev.skippedTaskDates?.[taskId] ?? [];
+      if (existing.includes(dateStr)) return prev;
+      return {
+        ...prev,
+        skippedTaskDates: {
+          ...(prev.skippedTaskDates ?? {}),
+          [taskId]: [...existing, dateStr].sort(),
+        },
+      };
+    });
+  }, []);
+
+  const clearTaskDeferralOnDate = useCallback((taskId: string, dateStr: string) => {
+    setState((prev) => {
+      const existing = prev.skippedTaskDates?.[taskId] ?? [];
+      return {
+        ...prev,
+        skippedTaskDates: {
+          ...(prev.skippedTaskDates ?? {}),
+          [taskId]: existing.filter((d) => d !== dateStr),
+        },
+      };
+    });
   }, []);
 
   const logStudyProgress = useCallback(
@@ -491,6 +564,9 @@ export function useStudyStore() {
     upsertTask,
     deleteTask,
     toggleTaskComplete,
+    setTaskProgressFraction,
+    deferTaskOnDate,
+    clearTaskDeferralOnDate,
     logStudyProgress,
     addSubject,
     updateSubject,

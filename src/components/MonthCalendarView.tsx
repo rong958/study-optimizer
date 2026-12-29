@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { BatteryLow, Check, Play, Plus, Trash2 } from 'lucide-react';
-import { getTaskTotalRequiredMin } from '../solver/optimizer';
+import { BatteryLow, Check, Play, Plus, Trash2, Undo2 } from 'lucide-react';
+import { analyzeDeferralImpact, getTaskTotalRequiredMin } from '../solver/optimizer';
 import {
   AppState,
   ClassSlot,
   DayOfWeek,
+  DeferralImpactReport,
   PersonalEvent,
   ScheduledBlock,
   ScheduleSolution,
@@ -42,6 +43,9 @@ interface MonthCalendarViewProps {
   onDeletePersonalEvent: (id: string) => void;
   onToggleLowEnergy: (date: string) => void;
   onSetLowEnergyCap: (date: string, capMin: number) => void;
+  onSetTaskProgressFraction: (taskId: string, fraction: number, dateStr: string) => void;
+  onDeferTaskOnDate: (taskId: string, dateStr: string) => void;
+  onClearTaskDeferral: (taskId: string, dateStr: string) => void;
   onOpenRules: () => void;
 }
 
@@ -87,9 +91,18 @@ export function MonthCalendarView({
   onDeletePersonalEvent,
   onToggleLowEnergy,
   onSetLowEnergyCap,
+  onSetTaskProgressFraction,
+  onDeferTaskOnDate,
+  onClearTaskDeferral,
   onOpenRules,
 }: MonthCalendarViewProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [lastDeferImpact, setLastDeferImpact] = useState<{
+    taskId: string;
+    taskTitle: string;
+    dateStr: string;
+    report: DeferralImpactReport;
+  } | null>(null);
 
   const today = solution.todayDate;
   const subjectMap = useMemo(
@@ -340,11 +353,95 @@ export function MonthCalendarView({
     selSummary?.hasCampusShift ??
     (state.settings.campusShift.enabled && state.settings.campusShift.daysOfWeek.includes(selDow));
 
+  // Tasks whose prep window [dueDate - leadDays, dueDate] covers selectedDate, even if auto-solver placed them on another day (e.g. 1/4, 1/5 for 1/6 due!)
+  const scheduledTaskIdsOnSel = new Set(selBlocks.map((b) => b.taskId));
+  const selPrepWindowTasks = state.tasks.filter((t) => {
+    if (t.completed) return false;
+    if (scheduledTaskIdsOnSel.has(t.id)) return false;
+    const winStart = addDays(t.dueDate, -t.leadDays);
+    return selectedDate >= winStart && selectedDate <= t.dueDate;
+  });
+
+  const handleDeferClick = (task: StudyTask) => {
+    const report = analyzeDeferralImpact(state, solution, task.id, selectedDate, true);
+    onDeferTaskOnDate(task.id, selectedDate);
+    if (report) {
+      setLastDeferImpact({
+        taskId: task.id,
+        taskTitle: task.title,
+        dateStr: selectedDate,
+        report,
+      });
+    }
+  };
+
+  const renderProgressPills = (task: StudyTask) => {
+    const totalReq = getTaskTotalRequiredMin(task);
+    const curRatio = totalReq > 0 ? task.completedEffectiveMin / totalReq : 0;
+    const isDeferredToday = (state.skippedTaskDates?.[task.id] ?? []).includes(selectedDate);
+    const options = [
+      { label: '1/3', val: 1 / 3 },
+      { label: '一半', val: 0.5 },
+      { label: '剩一些', val: 0.8 },
+      { label: '做完', val: 1 },
+    ];
+    return (
+      <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-slate-200/60">
+        <span className="text-[11px] text-slate-500 mr-0.5">当天进度：</span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (isDeferredToday) {
+              onClearTaskDeferral(task.id, selectedDate);
+              setLastDeferImpact(null);
+            } else {
+              handleDeferClick(task);
+            }
+          }}
+          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+            isDeferredToday
+              ? 'bg-amber-500 text-white'
+              : 'bg-white hover:bg-amber-50 text-slate-600 border border-slate-200'
+          }`}
+        >
+          {isDeferredToday ? '已往后拖' : '没做·往后拖'}
+        </button>
+        {options.map((opt) => {
+          const active = !isDeferredToday && Math.abs(curRatio - opt.val) < 0.08;
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLastDeferImpact(null);
+                onSetTaskProgressFraction(task.id, opt.val, selectedDate);
+              }}
+              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                active
+                  ? opt.val >= 1
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-blue-600 text-white'
+                  : 'bg-white hover:bg-blue-50 text-slate-700 border border-slate-200'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
   const isTodayLowEnergy = Boolean(state.dailyOverrides[today]?.lowEnergyMode);
   const todayLowCap = state.dailyOverrides[today]?.lowEnergyCapMin ?? state.settings.lowEnergyBaselineMin;
 
+  // Upcoming tasks relative to selectedDate (or today if viewing past dates)
+  const effectiveRefDate = selectedDate >= today ? selectedDate : today;
+  const isViewingFutureDay = selectedDate > today;
   const upcomingTasks = state.tasks
-    .filter((t) => !t.completed && diffDays(today, t.dueDate) >= 0)
+    .filter((t) => !t.completed && diffDays(effectiveRefDate, t.dueDate) >= 0)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     .slice(0, 4);
 
@@ -548,6 +645,43 @@ export function MonthCalendarView({
               新增
             </button>
           </div>
+
+          {/* Instant Procrastination Ripple-Effect Feedback Card */}
+          {lastDeferImpact && (
+            <div
+              className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                lastDeferImpact.report.severity === 'collision'
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : lastDeferImpact.report.severity === 'quality_drop'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 font-bold">
+                <span>
+                  {lastDeferImpact.report.severity === 'collision'
+                    ? '🔴 拖延撞车预警'
+                    : lastDeferImpact.report.severity === 'quality_drop'
+                      ? '🟠 拖延将影响后续质量'
+                      : '🟢 已顺延 · 暂不影响后续'}
+                </span>
+                <button
+                  onClick={() => {
+                    onClearTaskDeferral(lastDeferImpact.taskId, lastDeferImpact.dateStr);
+                    setLastDeferImpact(null);
+                  }}
+                  className="inline-flex items-center gap-1 underline opacity-80 hover:opacity-100 cursor-pointer"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  撤销
+                </button>
+              </div>
+              <p className="leading-relaxed">
+                「{lastDeferImpact.taskTitle}」在 {lastDeferImpact.dateStr.slice(5)} 往后拖：
+                {lastDeferImpact.report.summary}
+              </p>
+            </div>
+          )}
 
           {/* Day Schedule Blocks (Clean 2-Line Cards, Inline Click-to-Edit!) */}
           <div className="space-y-2.5">
@@ -916,11 +1050,69 @@ export function MonthCalendarView({
                       专注
                     </button>
                   </div>
+
+                  {/* Quick Fractional Progress & Deferral Pills */}
+                  {renderProgressPills(task)}
+                </div>
+              );
+            })}
+
+            {/* Active Tasks in Prep Window on this Day (so 1/4, 1/5 ALWAYS have action & progress options!) */}
+            {selPrepWindowTasks.map((task) => {
+              const isExam = task.type === 'exam';
+              const totalReq = getTaskTotalRequiredMin(task);
+              const pct =
+                totalReq > 0 ? Math.min(100, Math.round((task.completedEffectiveMin / totalReq) * 100)) : 0;
+              const daysLeftFromSel = diffDays(selectedDate, task.dueDate);
+              const syntheticBlock: ScheduledBlock = {
+                id: `manual-${task.id}-${selectedDate}`,
+                taskId: task.id,
+                date: selectedDate,
+                startMin: 1140,
+                endMin: 1200,
+                venue: 'free',
+                effectiveMin: Math.min(60, Math.max(30, totalReq - task.completedEffectiveMin)),
+                reasonTag: '自选推进',
+              };
+
+              return (
+                <div
+                  key={`prep-${task.id}`}
+                  className={`rounded-xl border border-dashed p-3.5 space-y-2 ${
+                    isExam
+                      ? 'bg-rose-50/40 border-rose-200'
+                      : 'bg-blue-50/40 border-blue-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={`font-semibold ${isExam ? 'text-rose-700' : 'text-blue-700'}`}>
+                      {isExam ? '🎯 备考期内 · 可选推进' : '📌 作业准备期内 · 可选推进'}
+                    </span>
+                    <span className="text-slate-500 tabular-nums">
+                      进度 {pct}% · 距截止 {daysLeftFromSel} 天
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[15px] font-bold text-slate-900 truncate">
+                      {task.title}
+                    </div>
+                    <button
+                      onClick={() => onStartFocus(syntheticBlock)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 text-blue-700 text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      现在做
+                    </button>
+                  </div>
+
+                  {renderProgressPills(task)}
                 </div>
               );
             })}
 
             {selDueTasks.length === 0 &&
+              selPrepWindowTasks.length === 0 &&
               selClasses.length === 0 &&
               selSubways.length === 0 &&
               selEvents.length === 0 &&
@@ -933,10 +1125,14 @@ export function MonthCalendarView({
               )}
           </div>
 
-          {/* Clean Graphic Upcoming Deadlines Progress List */}
+          {/* Clean Graphic Upcoming Deadlines Progress List (Dynamic to Selected Date!) */}
           <div className="border-t border-slate-100 pt-4 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-900">近期作业与考试一览</h3>
+              <h3 className="text-sm font-bold text-slate-900">
+                {isViewingFutureDay
+                  ? `若拖到 ${selectedDate.slice(5).replace('-', '/')} 的剩余评估`
+                  : '近期作业与考试一览'}
+              </h3>
               <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md tabular-nums">
                 7天净可用 {formatDurationZh(solution.metrics.next7DaysNetFreeMin)}
               </span>
@@ -951,13 +1147,17 @@ export function MonthCalendarView({
                     totalReq > 0
                       ? Math.min(100, Math.round((t.completedEffectiveMin / totalReq) * 100))
                       : 100;
-                  const daysLeft = diffDays(today, t.dueDate);
+                  const daysLeftFromRef = diffDays(effectiveRefDate, t.dueDate);
                   const sum = solution.taskSummaries[t.id];
+                  // Compute date-relative impact when user clicks a future day (like 1/4 or 1/5!)
+                  const refImpact = isViewingFutureDay
+                    ? analyzeDeferralImpact(state, solution, t.id, effectiveRefDate, false)
+                    : null;
+
                   const isExam = t.type === 'exam';
                   const barColor = isExam ? '#E11D48' : '#2563EB';
                   const trackColor = isExam ? '#FFE4E6' : '#DBEAFE';
 
-                  // Clean traffic-light Net Slack & Latest Start Date readout
                   const latestLabel = sum
                     ? sum.latestStartDate <= today
                       ? '今天必须动手'
@@ -965,17 +1165,30 @@ export function MonthCalendarView({
                         ? '最晚明天动手'
                         : `最晚 ${sum.latestStartDate.slice(5).replace('-', '/')} 动手`
                     : '';
+
+                  const effectiveRisk = refImpact
+                    ? refImpact.severity === 'collision'
+                      ? 'danger'
+                      : refImpact.severity === 'quality_drop'
+                        ? 'warn'
+                        : 'safe'
+                    : (sum?.riskLevel ?? 'safe');
+
                   const riskDot =
-                    sum?.riskLevel === 'danger'
+                    effectiveRisk === 'danger'
                       ? '🔴'
-                      : sum?.riskLevel === 'warn'
+                      : effectiveRisk === 'warn'
                         ? '🟠'
                         : '🟢';
-                  const slackText = sum
-                    ? sum.slackMin < 0
-                      ? `净可用缺 ${formatDurationZh(-sum.slackMin)}`
-                      : `余裕 +${formatDurationZh(sum.slackMin)}`
-                    : '';
+
+                  const displaySlackMin = refImpact
+                    ? refImpact.netSlackFromRefMin
+                    : (sum?.slackMin ?? 0);
+
+                  const slackText =
+                    displaySlackMin < 0
+                      ? `净可用缺 ${formatDurationZh(-displaySlackMin)}`
+                      : `余裕 +${formatDurationZh(displaySlackMin)}`;
 
                   return (
                     <button
@@ -993,7 +1206,12 @@ export function MonthCalendarView({
                           className="text-xs font-bold tabular-nums shrink-0"
                           style={{ color: barColor }}
                         >
-                          {t.dueDate.slice(5).replace('-', '/')} · 剩 {daysLeft} 天
+                          {t.dueDate.slice(5).replace('-', '/')} ·{' '}
+                          {daysLeftFromRef === 0
+                            ? '当天截止'
+                            : isViewingFutureDay
+                              ? `从该日剩 ${daysLeftFromRef} 天`
+                              : `剩 ${daysLeftFromRef} 天`}
                         </span>
                       </div>
                       <div
@@ -1009,21 +1227,33 @@ export function MonthCalendarView({
                         />
                       </div>
                       <div className="text-xs text-slate-600 tabular-nums flex items-center justify-between gap-2">
-                        <span>
-                          {riskDot} {latestLabel}
+                        <span className="truncate">
+                          {riskDot}{' '}
+                          {refImpact
+                            ? refImpact.severity === 'collision'
+                              ? '拖到这天会撞车！'
+                              : refImpact.severity === 'quality_drop'
+                                ? '拖到这天质量会降'
+                                : `届时可用 ${formatDurationZh(refImpact.availableFreeFromRefMin)}`
+                            : latestLabel}
                         </span>
                         <span
-                          className={`font-semibold ${
-                            sum?.riskLevel === 'danger'
+                          className={`font-semibold shrink-0 ${
+                            effectiveRisk === 'danger'
                               ? 'text-red-600'
-                              : sum?.riskLevel === 'warn'
+                              : effectiveRisk === 'warn'
                                 ? 'text-amber-600'
                                 : 'text-emerald-700'
                           }`}
                         >
-                          {sum?.campusAbsorbed ? '工读可做完' : slackText}
+                          {!isViewingFutureDay && sum?.campusAbsorbed ? '工读可做完' : slackText}
                         </span>
                       </div>
+                      {refImpact && refImpact.severity !== 'safe' && (
+                        <div className="text-[11px] text-amber-800 bg-amber-50/90 rounded-lg px-2 py-1">
+                          {refImpact.summary}
+                        </div>
+                      )}
                     </button>
                   );
                 })}

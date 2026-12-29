@@ -127,6 +127,15 @@ export default function App() {
               store.setLowEnergyCap(d, cap);
               store.showToast(`今日保底已调为 ${cap} 分钟`);
             }}
+            onSetTaskProgressFraction={store.setTaskProgressFraction}
+            onDeferTaskOnDate={(taskId, d) => {
+              store.deferTaskOnDate(taskId, d);
+              store.showToast('已顺延至后续时段，请留意右侧连锁影响提示');
+            }}
+            onClearTaskDeferral={(taskId, d) => {
+              store.clearTaskDeferralOnDate(taskId, d);
+              store.showToast('已恢复该日排程');
+            }}
             onOpenRules={() => setActiveView('rules')}
           />
         )}

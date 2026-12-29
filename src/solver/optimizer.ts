@@ -2,6 +2,7 @@ import {
   AppState,
   ClassSlot,
   DaySummary,
+  DeferralImpactReport,
   DiagnosticAlert,
   PersonalEvent,
   ScheduledBlock,
@@ -508,18 +509,20 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
   const remainingByTask = new Map<string, number>();
   const windowStartByTask = new Map<string, string>();
   const taskWindowDays = new Map<string, InternalDayModel[]>();
+  const skippedMap = state.skippedTaskDates ?? {};
 
   for (const task of activeTasks) {
     remainingByTask.set(task.id, getTaskRemainingMin(task));
     const idealStart = addDays(task.dueDate, -Math.max(1, task.leadDays));
     const actualStart = idealStart < todayDate ? todayDate : idealStart;
     windowStartByTask.set(task.id, actualStart);
+    const skippedDates = new Set(skippedMap[task.id] ?? []);
 
-    // Feasible days for this task: [actualStart, dueDate]
-    // For exams with morning start (e.g., dueTimeMin <= 780), cannot study on exam day itself unless dueTimeMin is afternoon/evening
+    // Feasible days for this task: [actualStart, dueDate], excluding dates user marked "没做 / 往后拖"
     const feasibleDays = days.filter((d) => {
       if (d.date < actualStart) return false;
       if (d.date > task.dueDate) return false;
+      if (skippedDates.has(d.date)) return false;
       if (d.date === task.dueDate && task.type === 'exam' && task.dueTimeMin <= 840) {
         return false;
       }
@@ -1303,5 +1306,148 @@ export function solveStudySchedule(state: AppState, options: SolveOptions): Sche
       next7DaysCampusMin,
       solveTimeMs,
     },
+  };
+}
+
+/**
+ * Procrastination Ripple-Effect Analyzer:
+ * Evaluates "What happens if I don't work on `taskId` until AFTER `deferThroughDate` (or starting on `referenceDate`)?"
+ * Compares baseline ScheduleSolution against a simulated deferred solution to detect:
+ * 1. Exact remaining days & net usable hours from `referenceDate` to `dueDate`
+ * 2. Hard collisions / time deficits created on THIS task or LATER homeworks/exams
+ * 3. Quality drops (peak daily load surging above comfort cap, or exam prep days compressed!)
+ */
+export function analyzeDeferralImpact(
+  state: AppState,
+  baseline: ScheduleSolution,
+  taskId: string,
+  referenceDate: string,
+  simulateDeferPastRef = true
+): DeferralImpactReport | null {
+  const task = state.tasks.find((t) => t.id === taskId);
+  if (!task || task.completed) return null;
+
+  const today = baseline.todayDate;
+  const effRef = referenceDate < today ? today : referenceDate;
+  const daysLeftFromRef = diffDays(effRef, task.dueDate);
+  const remWork = getTaskRemainingMin(task);
+
+  // Sum real usable time specifically from effRef -> task.dueDate
+  let availableFreeFromRefMin = 0;
+  let availableCampusFromRefMin = 0;
+  const span = Math.max(0, daysLeftFromRef);
+  for (let i = 0; i <= span; i++) {
+    const dStr = addDays(effRef, i);
+    if (dStr === task.dueDate && task.type === 'exam' && task.dueTimeMin <= 840) continue;
+    const ds = baseline.daySummaries[dStr];
+    if (!ds) continue;
+    availableFreeFromRefMin += Math.min(
+      ds.totalAvailableFreeMin,
+      state.settings.hardMaxDailyFreeStudyMin
+    );
+    if (task.allowCampusWork && ds.hasCampusShift) {
+      availableCampusFromRefMin +=
+        task.type === 'homework' && task.difficulty !== 'hard'
+          ? state.settings.campusShift.homeworkAbsorbCapMin
+          : state.settings.campusShift.readingCapMin;
+    }
+  }
+
+  // Competing remaining work of other tasks due on/before task.dueDate
+  const competingMin = state.tasks
+    .filter((o) => !o.completed && o.id !== task.id && o.dueDate >= effRef && o.dueDate <= task.dueDate)
+    .reduce((s, o) => s + getTaskRemainingMin(o), 0);
+
+  const netSlackFromRefMin =
+    availableFreeFromRefMin + availableCampusFromRefMin - remWork - competingMin;
+
+  // Build simulated state where every date <= effRef (or < effRef if inspecting standing on effRef) is skipped for this task
+  const datesToSkip = new Set(state.skippedTaskDates?.[taskId] ?? []);
+  const skipDaysCount = simulateDeferPastRef
+    ? diffDays(today, effRef)
+    : diffDays(today, effRef) - 1;
+  for (let i = 0; i <= skipDaysCount; i++) {
+    datesToSkip.add(addDays(today, i));
+  }
+
+  const simulatedState: AppState = {
+    ...state,
+    skippedTaskDates: {
+      ...(state.skippedTaskDates ?? {}),
+      [taskId]: Array.from(datesToSkip),
+    },
+  };
+
+  const after = solveStudySchedule(simulatedState, {
+    todayDate: today,
+    horizonDays: baseline.horizonDays,
+  });
+
+  const affectedTaskTitles: string[] = [];
+  for (const other of state.tasks) {
+    if (other.completed || other.id === task.id) continue;
+    const beforeSum = baseline.taskSummaries[other.id];
+    const afterSum = after.taskSummaries[other.id];
+    if (!beforeSum || !afterSum) continue;
+    const deficitWorse = afterSum.deficitMin > beforeSum.deficitMin;
+    const examDaysDropped =
+      other.type === 'exam' &&
+      afterSum.scheduledDistinctDays < beforeSum.scheduledDistinctDays &&
+      afterSum.scheduledDistinctDays < other.minPrepDays;
+    if (deficitWorse || examDaysDropped) {
+      affectedTaskTitles.push(other.title);
+    }
+  }
+
+  const peakLoadBeforeMin = baseline.metrics.maxDailyFreeMin;
+  const peakLoadAfterMin = after.metrics.maxDailyFreeMin;
+  const deficitAfterMin = after.metrics.totalDeficitMin;
+  const comfortCap = state.settings.comfortableDailyFreeStudyMin;
+
+  const selfDeficit = after.taskSummaries[task.id]?.deficitMin ?? 0;
+  const pushedOverComfort =
+    peakLoadAfterMin > comfortCap && peakLoadAfterMin > peakLoadBeforeMin + 15;
+  const examCompression =
+    task.type === 'exam' &&
+    (after.taskSummaries[task.id]?.scheduledDistinctDays ?? 0) < task.minPrepDays;
+
+  let severity: DeferralImpactReport['severity'] = 'safe';
+  let summary = '';
+
+  if (selfDeficit >= 15 || deficitAfterMin > baseline.metrics.totalDeficitMin) {
+    severity = 'collision';
+    summary =
+      affectedTaskTitles.length > 0
+        ? `会挤爆「${affectedTaskTitles.slice(0, 2).join('、')}」，总缺口达 ${formatDurationZh(deficitAfterMin)}，建议现在至少先做 1/3！`
+        : `拖到后面时间会不够（缺口 ${formatDurationZh(selfDeficit)}），建议今天先推进一部分！`;
+  } else if (affectedTaskTitles.length > 0 || pushedOverComfort || examCompression || netSlackFromRefMin < 120) {
+    severity = 'quality_drop';
+    if (affectedTaskTitles.length > 0) {
+      summary = `会挤压「${affectedTaskTitles[0]}」的预备节奏，复习质量可能下降`;
+    } else if (pushedOverComfort) {
+      summary = `单日专注峰值将飙升至 ${formatDurationZh(peakLoadAfterMin)}，后面会赶工、质量下降`;
+    } else if (examCompression) {
+      summary = `考试复习天数会被压缩，临考临时抱佛脚风险升高`;
+    } else {
+      summary = `届时余裕仅剩 ${formatDurationZh(Math.max(0, netSlackFromRefMin))}，容错空间很窄`;
+    }
+  } else {
+    severity = 'safe';
+    summary = `暂不影响后续作业或考试质量，届时净余裕约 +${formatDurationZh(netSlackFromRefMin)}`;
+  }
+
+  return {
+    taskId,
+    referenceDate: effRef,
+    daysLeftFromRef,
+    availableFreeFromRefMin,
+    availableCampusFromRefMin,
+    netSlackFromRefMin,
+    severity,
+    affectedTaskTitles,
+    peakLoadBeforeMin,
+    peakLoadAfterMin,
+    deficitAfterMin,
+    summary,
   };
 }

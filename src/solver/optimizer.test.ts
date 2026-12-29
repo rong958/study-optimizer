@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialAppState } from '../data/defaultState';
-import { getTaskTotalRequiredMin, solveStudySchedule } from './optimizer';
+import {
+  analyzeDeferralImpact,
+  getTaskTotalRequiredMin,
+  solveStudySchedule,
+} from './optimizer';
 import { addDays, getDayOfWeek } from '../utils/date';
 import { parseNycuE3Ics } from '../utils/e3Parser';
 import { buildDailyEmailDigest } from '../utils/emailDigest';
@@ -292,5 +296,11 @@ describe('Operations Research Study Schedule Optimizer', () => {
     expect(hw2.competingTasksMin).toBeGreaterThan(0); // Accounts for earlier hw-1 without double-counting!
     expect(hw2.latestStartDate).toBeTruthy();
     expect(['safe', 'warn', 'danger']).toContain(hw2.riskLevel);
+
+    // Procrastination Ripple-Effect test: deferring task-hw-2 to 1 day before deadline reduces remaining days & reports impact
+    const impact = analyzeDeferralImpact(state, solFull, 'task-hw-2', addDays(BASE_DATE, 4), true);
+    expect(impact).not.toBeNull();
+    expect(impact!.daysLeftFromRef).toBe(1);
+    expect(impact!.summary.length).toBeGreaterThan(5);
   });
 });

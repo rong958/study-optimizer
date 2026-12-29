@@ -280,6 +280,23 @@ export interface AppState {
   personalEvents: PersonalEvent[];
   tasks: StudyTask[];
   dailyOverrides: Record<string, DailyOverride>;
+  /** Dates explicitly marked "没做 / 往后拖" per taskId -> solver defers work past those dates */
+  skippedTaskDates?: Record<string, string[]>;
   logs: StudyLog[];
   reminders: EmailReminderConfig;
+}
+
+export interface DeferralImpactReport {
+  taskId: string;
+  referenceDate: string;
+  daysLeftFromRef: number;
+  availableFreeFromRefMin: number;
+  availableCampusFromRefMin: number;
+  netSlackFromRefMin: number;
+  severity: 'safe' | 'quality_drop' | 'collision';
+  affectedTaskTitles: string[];
+  peakLoadBeforeMin: number;
+  peakLoadAfterMin: number;
+  deficitAfterMin: number;
+  summary: string;
 }
