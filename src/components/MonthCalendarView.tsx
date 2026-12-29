@@ -260,7 +260,7 @@ export function MonthCalendarView({
             pills.push({
               id: `win-${t.id}`,
               text: isStart ? `← 开始备考 · ${t.title}` : `${t.title} 备考期`,
-              shortMobileText: '备考期',
+              shortMobileText: '备考',
               bgClass: 'bg-rose-50/90',
               textClass: isStart ? 'text-rose-600' : 'text-rose-400',
               mobileBgClass: 'bg-rose-50',
@@ -271,7 +271,7 @@ export function MonthCalendarView({
             pills.push({
               id: `win-${t.id}`,
               text: isStart ? `← 作业准备期 · ${t.title}` : `${t.title} 准备期`,
-              shortMobileText: '准备期',
+              shortMobileText: '准备',
               bgClass: 'bg-blue-50/90',
               textClass: isStart ? 'text-blue-600' : 'text-blue-400',
               mobileBgClass: 'bg-blue-50',
@@ -417,8 +417,10 @@ export function MonthCalendarView({
               const info = cellDataMap.get(date);
               const dots = info?.dots ?? [];
               const pills = info?.pills ?? [];
-              const dayLabel =
+              const dayLabelDesktop =
                 dObj.getDate() === 1 ? `${dObj.getMonth() + 1}月1日` : String(dObj.getDate());
+              const dayLabelMobile =
+                dObj.getDate() === 1 ? `${dObj.getMonth() + 1}/1` : String(dObj.getDate());
 
               return (
                 <div
@@ -445,7 +447,7 @@ export function MonthCalendarView({
                       </span>
                     ) : (
                       <span
-                        className={`text-xs sm:text-[13px] tabular-nums ${
+                        className={`text-xs sm:text-[13px] tabular-nums whitespace-nowrap ${
                           dObj.getDate() === 1
                             ? 'font-bold text-slate-900'
                             : isCurrentMonth
@@ -453,7 +455,8 @@ export function MonthCalendarView({
                               : 'font-normal text-slate-400'
                         }`}
                       >
-                        {dayLabel}
+                        <span className="hidden sm:inline">{dayLabelDesktop}</span>
+                        <span className="sm:hidden">{dayLabelMobile}</span>
                       </span>
                     )}
 
@@ -497,7 +500,7 @@ export function MonthCalendarView({
                     {pills.slice(0, 1).map((p) => (
                       <span
                         key={p.id}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold leading-none ${p.mobileBgClass} ${p.mobileTextClass}`}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold leading-none whitespace-nowrap ${p.mobileBgClass} ${p.mobileTextClass}`}
                       >
                         {p.shortMobileText}
                       </span>

@@ -68,8 +68,9 @@ export function TopBar({
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-              <span className="font-bold text-slate-900 text-base sm:text-lg tabular-nums truncate">
-                {monthLabel}
+              <span className="font-bold text-slate-900 text-sm sm:text-lg tabular-nums whitespace-nowrap">
+                <span className="hidden sm:inline">{monthLabel}</span>
+                <span className="sm:hidden">{monthLabel.replace(' 年 ', '/').replace(' 月', '')}</span>
               </span>
             </div>
           )}
