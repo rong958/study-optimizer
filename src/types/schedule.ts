@@ -77,7 +77,13 @@ export interface EmailReminderConfig {
   googleIcsUrl: string;
   lastGoogleSyncAt?: string;
   e3IcsUrl: string;
+  /** Last successful E3 sync (ISO timestamp) */
   lastE3SyncAt?: string;
+  /** Last E3 sync attempt, success or failure — drives auto-sync throttling */
+  lastE3SyncAttemptAt?: string;
+  lastE3SyncStatus?: 'success' | 'error';
+  /** Sanitized failure reason; never contains the subscription URL/token */
+  lastE3SyncError?: string;
 }
 
 /** Dynamic time-of-day willingness efficiency (0 = won't study, 0.6 = light, 1.0 = prime focus) */

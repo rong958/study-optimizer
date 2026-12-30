@@ -18,6 +18,7 @@ import {
   buildMailtoUrl,
   sendViaEmailJs,
 } from '../utils/emailDigest';
+import { stripSecretsForExport } from '../utils/e3Sync';
 
 interface RemindersModalProps {
   state: AppState;
@@ -111,7 +112,11 @@ export function RemindersModal({
   };
 
   const handleDownloadSnapshot = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    // This snapshot may be committed to the repo for the email workflow, so
+    // private calendar subscription URLs must never be included.
+    const blob = new Blob([JSON.stringify(stripSecretsForExport(state), null, 2)], {
+      type: 'application/json',
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createInitialAppState, DEFAULT_ROUTINE_SETTINGS } from '../data/defaultState';
 import { solveStudySchedule } from '../solver/optimizer';
 import {
@@ -15,6 +15,12 @@ import {
 } from '../types/schedule';
 import { getCurrentStudyClock } from '../utils/date';
 import { parseNycuE3Ics } from '../utils/e3Parser';
+import {
+  isValidE3IcsUrl,
+  mergeE3Tasks,
+  sanitizeE3SyncError,
+  shouldAutoSyncE3,
+} from '../utils/e3Sync';
 import { parseGoogleCalendarIcs } from '../utils/icsParser';
 
 const STORAGE_KEY = 'study_optimizer_state_v1';
@@ -443,7 +449,7 @@ export function useStudyStore() {
   );
 
   const importNycuE3IcsText = useCallback(
-    (icsText: string, sourceUrl?: string) => {
+    (icsText: string, sourceUrl?: string, opts?: { silent?: boolean }) => {
       // Parse synchronously using current state so toast reports the exact count immediately!
       const parsed = parseNycuE3Ics(icsText, clock.studyDate, state.subjects, {
         hwLeadDays: state.settings.defaultHomeworkLeadDays,
@@ -451,29 +457,14 @@ export function useStudyStore() {
         examMinPrepDays: state.settings.defaultExamMinPrepDays,
       });
 
+      const nowIso = new Date().toISOString();
       setState((prev) => {
         const existingSubjIds = new Set(prev.subjects.map((s) => s.id));
         const subjectsToAdd = parsed.newSubjects.filter((s) => !existingSubjIds.has(s.id));
-        const existingByUid = new Map(
-          prev.tasks.filter((t) => t.externalUid).map((t) => [t.externalUid!, t])
-        );
-        const mergedTasks = [...prev.tasks];
-        for (const incoming of parsed.tasks) {
-          const prevTask = incoming.externalUid ? existingByUid.get(incoming.externalUid) : undefined;
-          if (prevTask) {
-            const idx = mergedTasks.findIndex((t) => t.id === prevTask.id);
-            if (idx !== -1) {
-              mergedTasks[idx] = {
-                ...prevTask,
-                title: incoming.title,
-                dueDate: incoming.dueDate,
-                dueTimeMin: incoming.dueTimeMin,
-              };
-            }
-          } else {
-            mergedTasks.push(incoming);
-          }
-        }
+        // UID-keyed merge: rescheduled events update in place, local edits
+        // (completed / progress / estimates / lead days) are preserved, and
+        // tasks that vanish from E3 are never auto-deleted.
+        const { tasks: mergedTasks } = mergeE3Tasks(prev.tasks, parsed.tasks);
         return {
           ...prev,
           subjects: [...prev.subjects, ...subjectsToAdd],
@@ -481,13 +472,18 @@ export function useStudyStore() {
           reminders: {
             ...prev.reminders,
             e3IcsUrl: sourceUrl !== undefined ? sourceUrl : prev.reminders.e3IcsUrl,
-            lastE3SyncAt: new Date().toISOString(),
+            lastE3SyncAt: nowIso,
+            lastE3SyncAttemptAt: nowIso,
+            lastE3SyncStatus: 'success' as const,
+            lastE3SyncError: undefined,
           },
         };
       });
 
       const total = parsed.tasks.length;
-      if (total === 0) {
+      if (opts?.silent) {
+        // Automatic on-load sync: status is shown in the E3 card, no toast.
+      } else if (total === 0) {
         showToast('未在此 .ics 档中找到有效作业/测验事件（请确认汇出范围包含课程事件）');
       } else if (parsed.upcomingCount === 0 && parsed.pastCount > 0) {
         showToast(`已导入 NYCU E3 共 ${total} 项（均为本月已截止记录，已显示在月历上）`);
@@ -507,6 +503,87 @@ export function useStudyStore() {
       showToast,
     ]
   );
+
+  // ---- E3 auto-sync -----------------------------------------------------
+  // The subscription URL (with its authtoken) stays in localStorage only:
+  // it is sent solely to our own /api/ics-proxy allowlist relay, and never
+  // logged, toasted, or exported (see stripSecretsForExport).
+  const e3SyncInFlightRef = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const importE3Ref = useRef(importNycuE3IcsText);
+  importE3Ref.current = importNycuE3IcsText;
+
+  const syncE3FromUrl = useCallback(
+    async (
+      rawUrl?: string,
+      opts?: { force?: boolean; silent?: boolean }
+    ): Promise<'success' | 'error' | 'skipped'> => {
+      const url = (rawUrl ?? stateRef.current.reminders.e3IcsUrl ?? '').trim();
+      if (!isValidE3IcsUrl(url)) {
+        if (!opts?.silent) {
+          showToast('请贴上阳明交大 E3 唯读行事历网址（https://e3p.nycu.edu.tw/...）');
+        }
+        return 'skipped';
+      }
+      if (e3SyncInFlightRef.current) return 'skipped';
+      if (
+        !opts?.force &&
+        !shouldAutoSyncE3({ ...stateRef.current.reminders, e3IcsUrl: url })
+      ) {
+        return 'skipped';
+      }
+      e3SyncInFlightRef.current = true;
+      try {
+        const res = await fetch(`/api/ics-proxy?url=${encodeURIComponent(url)}`);
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(err.error || `HTTP ${res.status}`);
+        }
+        const text = await res.text();
+        if (!text.includes('BEGIN:VCALENDAR')) {
+          throw new Error('E3 回传内容不是行事历（链接可能已失效，请重新取得行事历网址）');
+        }
+        importE3Ref.current(text, url, { silent: opts?.silent });
+        return 'success';
+      } catch (err) {
+        const message = sanitizeE3SyncError(err);
+        setState((prev) => ({
+          ...prev,
+          reminders: {
+            ...prev.reminders,
+            // Remember the URL the user just entered even if this attempt
+            // failed, so fixing/retrying does not require re-pasting.
+            e3IcsUrl: url,
+            lastE3SyncAttemptAt: new Date().toISOString(),
+            lastE3SyncStatus: 'error' as const,
+            lastE3SyncError: message,
+          },
+        }));
+        if (!opts?.silent) {
+          showToast(`E3 同步失败（${message}），可改用「上传 E3 .ics 档」`);
+        }
+        return 'error';
+      } finally {
+        e3SyncInFlightRef.current = false;
+      }
+    },
+    [showToast]
+  );
+
+  // On page load: if a subscription URL is saved and the last attempt was
+  // at least E3_AUTO_SYNC_MIN_INTERVAL_MS ago, sync once in the background.
+  // Failure only updates the status shown in the E3 card; it never blocks use.
+  const autoSyncStartedRef = useRef(false);
+  useEffect(() => {
+    if (autoSyncStartedRef.current) return;
+    autoSyncStartedRef.current = true;
+    if (shouldAutoSyncE3(stateRef.current.reminders)) {
+      void syncE3FromUrl(undefined, { silent: true });
+    }
+    // Mount-only by design (autoSyncStartedRef also guards StrictMode remounts).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const updateReminders = useCallback(
     (updater: (prev: EmailReminderConfig) => EmailReminderConfig) => {
@@ -538,7 +615,17 @@ export function useStudyStore() {
       try {
         const parsed = JSON.parse(jsonStr) as AppState;
         if (!parsed.settings || !Array.isArray(parsed.tasks)) throw new Error('格式无效');
-        setState(parsed);
+        setState((prev) => ({
+          ...parsed,
+          reminders: {
+            ...prev.reminders,
+            ...(parsed.reminders ?? {}),
+            // Exported backups have private calendar URLs stripped; keep the
+            // ones already saved in this browser instead of wiping sync setup.
+            e3IcsUrl: parsed.reminders?.e3IcsUrl || prev.reminders.e3IcsUrl,
+            googleIcsUrl: parsed.reminders?.googleIcsUrl || prev.reminders.googleIcsUrl,
+          },
+        }));
         showToast('备份恢复成功');
         return true;
       } catch {
@@ -583,6 +670,7 @@ export function useStudyStore() {
     deletePersonalEvent,
     importGoogleIcsText,
     importNycuE3IcsText,
+    syncE3FromUrl,
     updateReminders,
     resetToDemo,
     clearDemoContent,
