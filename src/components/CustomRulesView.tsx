@@ -20,6 +20,7 @@ import {
   ScheduleSolution,
   StudyWillingnessWindows,
   Subject,
+  SubwayPreset,
   SubwayShift,
   UserRoutineSettings,
   WeeklyLockoutRule,
@@ -34,6 +35,11 @@ import {
   WEEKDAY_SHORT_ZH,
 } from '../utils/date';
 import { stripSecretsForExport } from '../utils/e3Sync';
+import {
+  formatSubwayPresetLabel,
+  isValidSubwayPresetTimes,
+  normalizeSubwayPresets,
+} from '../utils/subwayPresets';
 
 interface CustomRulesViewProps {
   state: AppState;
@@ -74,12 +80,6 @@ function timeToMin(val: string): number {
   return h * 60 + m;
 }
 
-const SUBWAY_PRESETS = [
-  { label: '11:00–16:00 (5h)', startMin: 660, endMin: 960 },
-  { label: '13:00–17:30 (4.5h)', startMin: 780, endMin: 1050 },
-  { label: '17:00–22:00 (5h)', startMin: 1020, endMin: 1320 },
-];
-
 export function CustomRulesView({
   state,
   solution,
@@ -110,6 +110,9 @@ export function CustomRulesView({
 }: CustomRulesViewProps) {
   const [newSubjectName, setNewSubjectName] = useState('');
   const [subwayDate, setSubwayDate] = useState(todayDate);
+  // Editable Subway presets: null = not editing; otherwise a draft copy so
+  // invalid intermediate times never reach persisted state.
+  const [subwayPresetDraft, setSubwayPresetDraft] = useState<SubwayPreset[] | null>(null);
   const [e3Url, setE3Url] = useState(state.reminders.e3IcsUrl ?? '');
   const [syncingE3, setSyncingE3] = useState(false);
 
@@ -133,6 +136,22 @@ export function CustomRulesView({
         : [...prev.campusShift.daysOfWeek, dow].sort();
       return { ...prev, campusShift: { ...prev.campusShift, daysOfWeek: next } };
     });
+  };
+
+  const subwayPresets = normalizeSubwayPresets(settings.subwayPresets);
+
+  const saveSubwayPresetDraft = () => {
+    if (!subwayPresetDraft) return;
+    const invalid = subwayPresetDraft.some(
+      (p) => !isValidSubwayPresetTimes(p.startMin, p.endMin)
+    );
+    if (invalid) {
+      onShowToast('預排結束時間要晚於開始時間，沒有儲存');
+      return;
+    }
+    onUpdateSettings((prev) => ({ ...prev, subwayPresets: subwayPresetDraft }));
+    setSubwayPresetDraft(null);
+    onShowToast('Subway 預排已更新');
   };
 
   const handleSyncE3Url = async () => {
@@ -576,39 +595,132 @@ export function CustomRulesView({
 
               {/* Subway Flexible Quick Shift Bar */}
               <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2.5 text-xs">
-                <div className="font-bold text-slate-900 text-sm">🥪 Subway 弹性排班（快速点选）</div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={subwayDate}
-                    onChange={(e) => setSubwayDate(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-medium tabular-nums"
-                  >
-                    {next10Days.map((d) => (
-                      <option key={d} value={d}>
-                        {d.slice(5)} {WEEKDAY_NAMES_ZH[getDayOfWeek(d)]}
-                      </option>
-                    ))}
-                  </select>
-                  {SUBWAY_PRESETS.map((p) => (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900 text-sm">🥪 Subway 弹性排班（快速点选）</div>
+                  {subwayPresetDraft === null && (
                     <button
-                      key={p.label}
                       type="button"
-                      onClick={() => {
-                        onAddSubwayShift({
-                          id: `sub-${Date.now()}`,
-                          date: subwayDate,
-                          startMin: p.startMin,
-                          endMin: p.endMin,
-                          note: p.label,
-                        });
-                        onShowToast('已添加 Subway 班次');
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-slate-400 font-medium text-slate-700 cursor-pointer"
+                      onClick={() => setSubwayPresetDraft(subwayPresets.map((p) => ({ ...p })))}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-slate-400 font-medium text-slate-600 cursor-pointer"
                     >
-                      + {p.label}
+                      編輯預排
                     </button>
-                  ))}
+                  )}
                 </div>
+                {subwayPresetDraft === null ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={subwayDate}
+                      onChange={(e) => setSubwayDate(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-medium tabular-nums"
+                    >
+                      {next10Days.map((d) => (
+                        <option key={d} value={d}>
+                          {d.slice(5)} {WEEKDAY_NAMES_ZH[getDayOfWeek(d)]}
+                        </option>
+                      ))}
+                    </select>
+                    {subwayPresets.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          onAddSubwayShift({
+                            id: `sub-${Date.now()}`,
+                            date: subwayDate,
+                            startMin: p.startMin,
+                            endMin: p.endMin,
+                            note: formatSubwayPresetLabel(p),
+                          });
+                          onShowToast('已添加 Subway 班次');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-slate-400 font-medium text-slate-700 cursor-pointer"
+                      >
+                        + {formatSubwayPresetLabel(p)}
+                      </button>
+                    ))}
+                    {subwayPresets.length === 0 && (
+                      <span className="text-slate-500">還沒有預排，點「編輯預排」新增你常上的時段</span>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {subwayPresetDraft.map((p) => (
+                      <div key={p.id} className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="time"
+                          value={minToTime(p.startMin)}
+                          onChange={(e) =>
+                            setSubwayPresetDraft((draft) =>
+                              (draft ?? []).map((x) =>
+                                x.id === p.id ? { ...x, startMin: timeToMin(e.target.value) } : x
+                              )
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white tabular-nums"
+                        />
+                        <span className="text-slate-500">到</span>
+                        <input
+                          type="time"
+                          value={minToTime(p.endMin)}
+                          onChange={(e) =>
+                            setSubwayPresetDraft((draft) =>
+                              (draft ?? []).map((x) =>
+                                x.id === p.id ? { ...x, endMin: timeToMin(e.target.value) } : x
+                              )
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white tabular-nums"
+                        />
+                        <span className="text-slate-500 tabular-nums">
+                          {isValidSubwayPresetTimes(p.startMin, p.endMin)
+                            ? formatSubwayPresetLabel(p)
+                            : '結束要晚於開始'}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="刪除這個預排"
+                          onClick={() =>
+                            setSubwayPresetDraft((draft) =>
+                              (draft ?? []).filter((x) => x.id !== p.id)
+                            )
+                          }
+                          className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSubwayPresetDraft((draft) => [
+                            ...(draft ?? []),
+                            { id: `preset-subway-${Date.now()}`, startMin: 540, endMin: 840 },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-dashed border-slate-300 hover:border-slate-400 font-medium text-slate-600 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> 新增預排
+                      </button>
+                      <button
+                        type="button"
+                        onClick={saveSubwayPresetDraft}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 font-medium text-white cursor-pointer"
+                      >
+                        儲存預排
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSubwayPresetDraft(null)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-slate-400 font-medium text-slate-600 cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {state.subwayShifts.filter((s) => s.date >= todayDate).length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {state.subwayShifts
