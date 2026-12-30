@@ -1,5 +1,6 @@
 import { AppState, UserRoutineSettings } from '../types/schedule';
 import { addDays, getCurrentStudyClock } from '../utils/date';
+import { DEFAULT_SUBWAY_PRESETS } from '../utils/subwayPresets';
 
 export const DEFAULT_ROUTINE_SETTINGS: UserRoutineSettings = {
   sleepTimeMin: 1530, // 01:30 next day
@@ -44,6 +45,7 @@ export const DEFAULT_ROUTINE_SETTINGS: UserRoutineSettings = {
     homeworkAbsorbCapMin: 90,
     dateOverrides: {},
   },
+  subwayPresets: DEFAULT_SUBWAY_PRESETS.map((p) => ({ ...p })),
 };
 
 export function createInitialAppState(baseTodayDate?: string): AppState {

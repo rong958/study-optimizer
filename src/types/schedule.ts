@@ -43,6 +43,13 @@ export interface SubwayShift {
   note?: string;
 }
 
+/** Editable preset shift window ("預排"); tapping one adds a SubwayShift. */
+export interface SubwayPreset {
+  id: string;
+  startMin: number;
+  endMin: number;
+}
+
 export interface PersonalEvent {
   id: string;
   title: string;
@@ -116,6 +123,8 @@ export interface UserRoutineSettings {
   /** Fully customizable weekly outing / unavailable time rules (replaces hardcoded Sat/Sun) */
   weeklyLockouts: WeeklyLockoutRule[];
   campusShift: CampusShiftConfig;
+  /** User-editable Subway preset shift windows (see utils/subwayPresets) */
+  subwayPresets: SubwayPreset[];
 }
 
 export interface StudyTask {
