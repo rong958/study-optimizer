@@ -145,6 +145,15 @@ export function parseNycuE3Ics(
     const subj = ensureSubject(unescapeIcs(categories));
     const safeUid = (uid || `${parsed.dateStr}-${cleanTitle}`).trim();
 
+    // Duplicate UID inside one feed (e.g. teacher edited the event):
+    // keep only the last occurrence so it can never create two tasks.
+    const dupIdx = tasks.findIndex((t) => t.externalUid === safeUid);
+    if (dupIdx !== -1) {
+      if (tasks[dupIdx].dueDate < todayDate) pastCount--;
+      else upcomingCount--;
+      tasks.splice(dupIdx, 1);
+    }
+
     tasks.push({
       id: `e3-${safeUid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 42)}`,
       externalUid: safeUid,

@@ -33,6 +33,7 @@ import {
   WEEKDAY_NAMES_ZH,
   WEEKDAY_SHORT_ZH,
 } from '../utils/date';
+import { stripSecretsForExport } from '../utils/e3Sync';
 
 interface CustomRulesViewProps {
   state: AppState;
@@ -53,6 +54,7 @@ interface CustomRulesViewProps {
   onUpdateSubject: (id: string, patch: Partial<Subject>) => void;
   onUpdateReminders: (updater: (prev: EmailReminderConfig) => EmailReminderConfig) => void;
   onImportE3IcsText: (icsText: string, sourceUrl?: string) => number;
+  onSyncE3Url: (url: string) => Promise<'success' | 'error' | 'skipped'>;
   onImportGoogleIcsText: (icsText: string, sourceUrl?: string) => number;
   onOpenRemindersModal: () => void;
   onExportIcs: () => void;
@@ -97,6 +99,7 @@ export function CustomRulesView({
   onUpdateSubject,
   onUpdateReminders,
   onImportE3IcsText,
+  onSyncE3Url,
   onImportGoogleIcsText,
   onOpenRemindersModal,
   onExportIcs,
@@ -133,27 +136,11 @@ export function CustomRulesView({
   };
 
   const handleSyncE3Url = async () => {
-    const trimmed = e3Url.trim();
-    if (
-      !trimmed.startsWith('https://e3p.nycu.edu.tw/') &&
-      !trimmed.startsWith('https://e3.nycu.edu.tw/')
-    ) {
-      onShowToast('请贴上阳明交大 E3 唯读行事历网址（https://e3p.nycu.edu.tw/...）');
-      return;
-    }
+    // Shared with on-load auto-sync in useStudyStore: validates the URL,
+    // records success/failure status, and never logs the subscription URL.
     setSyncingE3(true);
     try {
-      const res = await fetch(`/api/ics-proxy?url=${encodeURIComponent(trimmed)}`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `HTTP ${res.status}`);
-      }
-      const text = await res.text();
-      onImportE3IcsText(text, trimmed);
-    } catch (err) {
-      onShowToast(
-        `网址拉取失败（${err instanceof Error ? err.message : '网络限制'}），请改用「上传 E3 .ics 档」`
-      );
+      await onSyncE3Url(e3Url.trim());
     } finally {
       setSyncingE3(false);
     }
@@ -179,7 +166,10 @@ export function CustomRulesView({
   };
 
   const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    // Private calendar subscription URLs are stripped from exported backups.
+    const blob = new Blob([JSON.stringify(stripSecretsForExport(state), null, 2)], {
+      type: 'application/json',
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -876,11 +866,15 @@ export function CustomRulesView({
                   免输入学校密码 · 仅使用 E3 官方唯读行事历链接
                 </p>
               </div>
-              {reminders.lastE3SyncAt && (
+              {reminders.lastE3SyncStatus === 'error' ? (
+                <span className="text-[11px] text-red-700 bg-red-50 px-2 py-0.5 rounded-md font-medium shrink-0">
+                  同步失敗
+                </span>
+              ) : reminders.lastE3SyncAt ? (
                 <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md font-medium shrink-0">
                   已同步
                 </span>
-              )}
+              ) : null}
             </div>
 
             <div className="flex gap-2">
@@ -901,6 +895,26 @@ export function CustomRulesView({
                 同步 E3
               </button>
             </div>
+
+            <p className="text-[11px] text-slate-500">
+              {reminders.lastE3SyncStatus === 'error' ? (
+                <span className="text-red-600">
+                  上次同步失敗
+                  {reminders.lastE3SyncAttemptAt
+                    ? `（${new Date(reminders.lastE3SyncAttemptAt).toLocaleString('zh-TW')}）`
+                    : ''}
+                  {reminders.lastE3SyncError ? `：${reminders.lastE3SyncError}` : ''}
+                  。不影響現有排程，可稍後再按「同步 E3」重試。
+                </span>
+              ) : reminders.lastE3SyncAt ? (
+                <>
+                  上次同步：{new Date(reminders.lastE3SyncAt).toLocaleString('zh-TW')}
+                  。已存訂閱網址時，開頁會自動同步（30 分鐘內不重複拉取）。
+                </>
+              ) : (
+                <>貼上訂閱網址並同步一次後，之後開頁會自動同步（30 分鐘內不重複拉取）。</>
+              )}
+            </p>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
               <span>路径：E3 首页 → 行事历 → 汇出日历 → 取得行事历网址</span>

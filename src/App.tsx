@@ -185,6 +185,7 @@ export default function App() {
             onUpdateSubject={store.updateSubject}
             onUpdateReminders={store.updateReminders}
             onImportE3IcsText={store.importNycuE3IcsText}
+            onSyncE3Url={(url) => store.syncE3FromUrl(url, { force: true })}
             onImportGoogleIcsText={store.importGoogleIcsText}
             onOpenRemindersModal={() => setRemindersOpen(true)}
             onExportIcs={handleExportIcs}
