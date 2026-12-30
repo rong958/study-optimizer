@@ -22,6 +22,7 @@ import {
   shouldAutoSyncE3,
 } from '../utils/e3Sync';
 import { parseGoogleCalendarIcs } from '../utils/icsParser';
+import { normalizeSubwayPresets } from '../utils/subwayPresets';
 
 const STORAGE_KEY = 'study_optimizer_state_v1';
 
@@ -90,6 +91,8 @@ function loadSavedState(): AppState {
           enabled: parsed.settings.campusShift?.enabled ?? true,
           dateOverrides: parsed.settings.campusShift?.dateOverrides ?? {},
         },
+        // Old saved data has no subwayPresets: normalize fills in defaults.
+        subwayPresets: normalizeSubwayPresets(parsed.settings.subwayPresets),
       },
     };
   } catch {
@@ -617,6 +620,11 @@ export function useStudyStore() {
         if (!parsed.settings || !Array.isArray(parsed.tasks)) throw new Error('格式无效');
         setState((prev) => ({
           ...parsed,
+          settings: {
+            ...parsed.settings,
+            // Backups from before editable presets have no subwayPresets.
+            subwayPresets: normalizeSubwayPresets(parsed.settings.subwayPresets),
+          },
           reminders: {
             ...prev.reminders,
             ...(parsed.reminders ?? {}),
